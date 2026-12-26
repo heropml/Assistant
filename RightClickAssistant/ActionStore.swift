@@ -29,19 +29,25 @@ enum ActionFilter: Hashable {
 struct ExecutionSession {
     private var activeIDs = Set<UUID>()
     private var exitsWhenIdle = false
+    private(set) var pendingExitID: UUID?
 
     mutating func begin(terminateAfterExecution: Bool) -> UUID {
+        pendingExitID = nil
         exitsWhenIdle = exitsWhenIdle || terminateAfterExecution
         let id = UUID()
         activeIDs.insert(id)
         return id
     }
 
-    mutating func keepRunning() { exitsWhenIdle = false }
+    mutating func keepRunning() {
+        pendingExitID = nil
+        exitsWhenIdle = false
+    }
 
     mutating func finish(_ id: UUID) -> Bool {
-        guard activeIDs.remove(id) != nil else { return false }
-        return exitsWhenIdle && activeIDs.isEmpty
+        guard activeIDs.remove(id) != nil, exitsWhenIdle, activeIDs.isEmpty else { return false }
+        pendingExitID = id
+        return true
     }
 }
 
@@ -388,9 +394,6 @@ final class ActionStore: ObservableObject {
             return
         }
         executions.insert(ActionExecution(id: executionID, action: prepared.action), at: 0)
-        if NSApplication.shared.activationPolicy() == .prohibited {
-            NSApplication.shared.setActivationPolicy(.accessory)
-        }
         if prepared.action.kind == .builtIn,
            prepared.action.builtInOperation == .copyPath
                 || prepared.action.builtInOperation == .copyName {
@@ -438,7 +441,13 @@ final class ActionStore: ObservableObject {
             completedCount += 1
             return completedCount <= 20
         }
-        if executionSession.finish(id), NSApplication.shared.activationPolicy() != .regular {
+        guard executionSession.finish(id) else { return }
+        // A synchronous action (e.g. Copy Path) can finish inside the first
+        // launch event, before AppKit delivers the next queued Finder URL.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard self?.executionSession.pendingExitID == id,
+                  NSApplication.shared.activationPolicy() != .regular else { return }
             NSApplication.shared.terminate(nil)
         }
     }

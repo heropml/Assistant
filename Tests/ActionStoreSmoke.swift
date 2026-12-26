@@ -147,6 +147,15 @@ struct ActionStoreSmoke {
         precondition(session.finish(second))
         precondition(!session.finish(second), "重复完成不能重复退出")
 
+        var queued = ExecutionSession()
+        let copy = queued.begin(terminateAfterExecution: true)
+        precondition(queued.finish(copy) && queued.pendingExitID == copy)
+        let terminal = queued.begin(terminateAfterExecution: false)
+        precondition(queued.pendingExitID == nil, "连续右键动作必须取消上一个动作的待退出请求")
+        precondition(queued.finish(terminal) && queued.pendingExitID == terminal)
+        queued.keepRunning()
+        precondition(queued.pendingExitID == nil, "用户手动打开窗口必须取消待退出请求")
+
         var reversed = ExecutionSession()
         let slow = reversed.begin(terminateAfterExecution: true)
         let fast = reversed.begin(terminateAfterExecution: false)

@@ -5,8 +5,8 @@ import SwiftUI
 struct RightClickAssistantApp: App {
     @ObservedObject private var language = LanguageStore.shared
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var applicationDelegate
-    @StateObject private var store = ActionStore()
     @State private var isMenuBarExtraInserted = true
+    private var store: ActionStore { applicationDelegate.store }
 
     var body: some Scene {
         WindowGroup(L10n.tr("右键助手"), id: "main") {
@@ -14,12 +14,6 @@ struct RightClickAssistantApp: App {
                 .environmentObject(store)
                 .environment(\.locale, language.locale)
                 .frame(minWidth: 820, minHeight: 600)
-                .onOpenURL {
-                    store.handleExecutionURL(
-                        $0,
-                        terminateAfterExecution: applicationDelegate.beginExecution()
-                    )
-                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 960, height: 680)
@@ -37,13 +31,7 @@ struct RightClickAssistantApp: App {
                 .environmentObject(store)
                 .environment(\.locale, language.locale)
         } label: {
-            HStack(spacing: 4) {
-                Label(L10n.tr("右键助手"), image: "AssistantMark")
-                    .labelStyle(.iconOnly)
-                if store.runningExecutionCount > 0 {
-                    Text("\(store.runningExecutionCount)")
-                }
-            }
+            AssistantMenuBarLabel(store: store)
         }
         .menuBarExtraStyle(.menu)
     }
@@ -51,35 +39,36 @@ struct RightClickAssistantApp: App {
 
 @MainActor
 private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
+    let store = ActionStore()
     private var initialLaunchResolved = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.prohibited)
+        NSApplication.shared.setActivationPolicy(.accessory)
+        // SwiftUI creates a WindowGroup scene before delivering URLs, even
+        // when Finder requests a background launch. Intercept the URL first.
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleFinderURL(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass),
+            andEventID: AEEventID(kAEGetURL)
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !initialLaunchResolved else { return }
         let isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
-        if isDefaultLaunch {
-            initialLaunchResolved = true
-            presentUserInterface()
-            return
-        }
-
-        // File/URL launches are delivered after didFinishLaunching. Keep the
-        // process UI-less while waiting, but recover normally if macOS started
-        // us for another non-default reason such as state restoration.
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, !self.initialLaunchResolved else { return }
-            self.initialLaunchResolved = true
-            self.presentUserInterface()
-        }
+        // An execution event can arrive on either side of didFinishLaunching.
+        // Only a regular launch or a restored window needs foreground UI.
+        guard isDefaultLaunch || NSApp.windows.contains(where: { $0.canBecomeMain && $0.isVisible }) else { return }
+        presentUserInterface()
     }
 
-    func beginExecution() -> Bool {
-        guard !initialLaunchResolved else { return false }
+    @objc private func handleFinderURL(_ event: NSAppleEventDescriptor, withReplyEvent _: NSAppleEventDescriptor) {
+        guard let value = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: value) else { return }
+        let backgroundLaunch = !initialLaunchResolved
         initialLaunchResolved = true
-        return true
+        store.handleExecutionURL(url, terminateAfterExecution: backgroundLaunch)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -88,10 +77,26 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentUserInterface() {
+        initialLaunchResolved = true
+        store.keepRunning()
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
         application.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
         application.activate(ignoringOtherApps: true)
+    }
+}
+
+private struct AssistantMenuBarLabel: View {
+    @ObservedObject var store: ActionStore
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Label(L10n.tr("右键助手"), image: "AssistantMark")
+                .labelStyle(.iconOnly)
+            if store.runningExecutionCount > 0 {
+                Text("\(store.runningExecutionCount)")
+            }
+        }
     }
 }
 

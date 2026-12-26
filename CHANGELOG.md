@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-26
+
+### 修复
+
+- 在 Finder 选择“在终端打开”等动作时，右键助手不再弹出主窗口。已关闭、隐藏或最小化的窗口保持原状，已打开的窗口不会重复创建。
+- 修复连续执行“复制路径”和“在终端打开”时后台进程可能提前退出、漏掉后一个动作的问题。执行期间手动打开助手，任务结束后窗口仍会保留。
+
 ## [1.2.0] - 2026-12-26
 
 ### 新增
@@ -95,7 +102,8 @@
 - 配置、执行器、更新及中英文回归测试。
 - 主应用与 Finder 扩展的 Swift 6 严格并发类型检查。
 
-[Unreleased]: https://github.com/heropml/Assistant/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/heropml/Assistant/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/heropml/Assistant/releases/tag/v1.2.1
 [1.2.0]: https://github.com/heropml/Assistant/releases/tag/v1.2.0
 [1.0.0]: https://github.com/heropml/Assistant/commit/4be3c0c
 
