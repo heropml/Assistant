@@ -10,6 +10,7 @@ enum MenuPreviewExclusion: Equatable, Sendable {
     case tooFewItems(Int)
     case tooManyItems(Int)
     case pathMismatch([String])
+    case needsRealSample
 
     var description: String {
         switch self {
@@ -29,53 +30,68 @@ enum MenuPreviewExclusion: Equatable, Sendable {
             L10n.tr("至少需要选择 %@ 个项目", String(count))
         case .tooManyItems(let count):
             L10n.tr("最多允许选择 %@ 个项目", String(count))
+        case .needsRealSample:
+            L10n.tr("有目录限制，请拖入真实样例核对。")
         case .pathMismatch(let prefixes):
             L10n.tr("项目需位于以下目录内：%@", prefixes.joined(separator: ", "))
         }
     }
 }
 
-struct MenuPreviewSnapshot {
-    struct Section: Identifiable {
-        let group: ActionGroup?
-        let actions: [ConfiguredAction]
-        var id: String { group.map { "group:\($0.id)" } ?? "ungrouped" }
+enum MenuExample: String, CaseIterable, Identifiable {
+    case markdown, image, multiple, folder, background
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .markdown: "Markdown"
+        case .image: "PNG"
+        case .multiple: "2 × JPG"
+        case .folder: L10n.tr("单个文件夹")
+        case .background: L10n.tr("空白处")
+        }
     }
 
+    var symbol: String {
+        switch self {
+        case .markdown: "doc.text"
+        case .image: "photo"
+        case .multiple: "photo.on.rectangle"
+        case .folder: "folder"
+        case .background: "cursorarrow.click.2"
+        }
+    }
+
+    var context: ActionMatchContext {
+        let items: [ActionMatchContext.Item]
+        switch self {
+        case .markdown: items = [.init(isDirectory: false, fileExtension: "md")]
+        case .image: items = [.init(isDirectory: false, fileExtension: "png")]
+        case .multiple: items = Array(repeating: .init(isDirectory: false, fileExtension: "jpg"), count: 2)
+        case .folder, .background: items = [.init(isDirectory: true, fileExtension: "")]
+        }
+        return ActionMatchContext(exampleItems: items, isContainer: self == .background)
+    }
+}
+
+struct MenuPreviewSnapshot {
     struct HiddenAction: Identifiable {
         let action: ConfiguredAction
         let reasons: [MenuPreviewExclusion]
         var id: String { action.id }
     }
 
-    let favorites: [ConfiguredAction]
-    let sections: [Section]
+    let menu: ActionMenu
     let hiddenActions: [HiddenAction]
 
-    var visibleCount: Int {
-        favorites.count + sections.reduce(0) { $0 + $1.actions.count }
+    init(configuration: AssistantConfiguration, urls: [URL], isContainer: Bool) {
+        self.init(configuration: configuration, context: ActionMatchContext(urls: urls, isContainer: isContainer))
     }
 
-    init(configuration: AssistantConfiguration, urls: [URL], isContainer: Bool) {
-        let context = ActionMatchContext(urls: urls, isContainer: isContainer)
-        // Keep visibility and the top-level favorites identical to FinderSync.
-        let applicable = configuration.actions.filter {
-            $0.isEnabled && $0.conditions.matches(context: context)
-        }
-        favorites = configuration.showsFavoritesAtTopLevel
-            ? Array(applicable.filter(\.isFavorite).prefix(AssistantConfiguration.maximumTopLevelFavorites)) : []
-        let favoriteIDs = Set(favorites.map(\.id))
-        let remaining = applicable.filter { !favoriteIDs.contains($0.id) }
-        var sections: [Section] = configuration.groups.compactMap { group in
-            let actions = remaining.filter { $0.groupID == group.id }
-            return actions.isEmpty ? nil : Section(group: group, actions: actions)
-        }
-        let ungrouped = remaining.filter { $0.groupID == nil }
-        if !ungrouped.isEmpty {
-            sections.append(Section(group: nil, actions: ungrouped))
-        }
-        self.sections = sections
-        let applicableIDs = Set(applicable.map(\.id))
+    init(configuration: AssistantConfiguration, context: ActionMatchContext) {
+        menu = ActionMenu(configuration: configuration, context: context)
+        let applicableIDs = Set(menu.favorites.map(\.id) + menu.sections.flatMap { $0.actions.map(\.id) })
         hiddenActions = configuration.actions.compactMap { action in
             guard !applicableIDs.contains(action.id) else { return nil }
             return HiddenAction(action: action, reasons: Self.exclusions(for: action, context: context))
@@ -84,7 +100,9 @@ struct MenuPreviewSnapshot {
 
     private static func exclusions(for action: ConfiguredAction, context: ActionMatchContext) -> [MenuPreviewExclusion] {
         guard action.isEnabled else { return [.disabled] }
-        guard !context.urls.isEmpty else { return [.noSelection] }
+        guard context.count > 0 else { return [.noSelection] }
+        let limit = context.isContainer ? 1 : SharedPreferences.maximumExecutionTargets
+        if context.count > limit { return [.tooManyItems(limit)] }
         let conditions = action.conditions
         var reasons: [MenuPreviewExclusion] = []
 
@@ -110,7 +128,7 @@ struct MenuPreviewSnapshot {
             reasons.append(.tooManyItems(maximum))
         }
         if !ActionConditions(pathPrefixes: conditions.pathPrefixes).matches(context: context) {
-            reasons.append(.pathMismatch(conditions.pathPrefixes))
+            reasons.append(context.isExample ? .needsRealSample : .pathMismatch(conditions.pathPrefixes))
         }
         return reasons
     }

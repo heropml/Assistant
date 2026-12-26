@@ -5,11 +5,14 @@ struct ActionEditor: View {
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.dismiss) private var dismiss
     let groups: [ActionGroup]
-    let onSave: (ConfiguredAction) -> Void
+    let onSave: (ConfiguredAction) -> Bool
+    @State private var saveConflict = false
     @State private var action: ConfiguredAction
     @State private var extensionText: String
+    @State private var lastPattern = RenderedTemplate.defaultPattern
+    @State private var previewDate = Date()
 
-    init(action: ConfiguredAction, groups: [ActionGroup], onSave: @escaping (ConfiguredAction) -> Void) {
+    init(action: ConfiguredAction, groups: [ActionGroup], onSave: @escaping (ConfiguredAction) -> Bool) {
         self.groups = groups
         self.onSave = onSave
         _action = State(initialValue: action)
@@ -17,6 +20,7 @@ struct ActionEditor: View {
     }
 
     var body: some View {
+        let validationMessage = action.validationMessage
         VStack(spacing: 0) {
             Form {
                 Section(L10n.tr("菜单")) {
@@ -86,6 +90,7 @@ struct ActionEditor: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
 
             Divider()
             HStack {
@@ -94,14 +99,23 @@ struct ActionEditor: View {
                     .foregroundStyle(validationMessage == nil ? Color.secondary : Color.red)
                 Spacer()
                 Button(L10n.tr("取消")) { dismiss() }
+                    .assistantButton()
                     .keyboardShortcut(.cancelAction)
                 Button(L10n.tr("保存")) { save() }
+                    .assistantButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
                     .disabled(validationMessage != nil)
             }
+            .controlSize(.large)
             .padding(16)
         }
         .frame(width: 650, height: editorHeight)
+        .background { AssistantBackdrop(subdued: true) }
+        .alert(L10n.tr("配置已更改，草稿尚未保存"), isPresented: $saveConflict) {
+            Button(L10n.tr("好"), role: .cancel) {}
+        } message: {
+            Text(L10n.tr("请复制要保留的内容，然后取消编辑，重新打开最新配置。"))
+        }
     }
 
     @ViewBuilder
@@ -141,6 +155,23 @@ struct ActionEditor: View {
                     get: { action.templateExtension ?? "" },
                     set: { action.templateExtension = $0 }
                 ))
+                Toggle(L10n.tr("动态文件名与内容"), isOn: Binding(
+                    get: { action.templateNamePattern != nil },
+                    set: { enabled in
+                        if let pattern = action.templateNamePattern { lastPattern = pattern }
+                        action.templateNamePattern = enabled ? lastPattern : nil
+                    }
+                ))
+                if action.templateNamePattern != nil {
+                    TextField(L10n.tr("文件名（不含扩展名）"), text: Binding(
+                        get: { action.templateNamePattern ?? "" },
+                        set: { action.templateNamePattern = $0 }
+                    ))
+                    Text(L10n.tr("文件名和正文可使用 {{date}} 日期、{{time}} 时间、{{folder}} 所在文件夹名。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 Text(L10n.tr("模板内容"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -150,6 +181,12 @@ struct ActionEditor: View {
                 ))
                 .font(.system(.body, design: .monospaced))
                 .frame(minHeight: 100)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(.background.opacity(0.66), in: RoundedRectangle(cornerRadius: 10))
+                if action.templateNamePattern != nil {
+                    templatePreview
+                }
             }
         case .shell, .appleScript:
             Section(action.kind.title) {
@@ -164,6 +201,9 @@ struct ActionEditor: View {
                 ))
                 .font(.system(.body, design: .monospaced))
                 .frame(minHeight: 130)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(.background.opacity(0.66), in: RoundedRectangle(cornerRadius: 10))
                 LabeledContent(L10n.tr("超时（秒）")) {
                     HStack(spacing: 6) {
                         TextField("", value: scriptTimeoutBinding, format: .number)
@@ -183,6 +223,29 @@ struct ActionEditor: View {
                 .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var templatePreview: some View {
+        let folder = L10n.tr("项目文档")
+        let preview = RenderedTemplate(action: action, folderName: folder, date: previewDate)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.tr("示例文件夹「%@」", folder))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Label(preview.fileName, systemImage: "doc.text")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.indigo)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if !preview.content.isEmpty {
+                Text(verbatim: String(preview.content.prefix(500)))
+                    .font(.system(.caption, design: .monospaced))
+                    .lineLimit(4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private var builtInTitle: String {
@@ -222,25 +285,6 @@ struct ActionEditor: View {
             && isDirectory.boolValue
     }
 
-    private var validationMessage: String? {
-        if action.localizedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L10n.tr("菜单名称不能为空。") }
-        if !action.conditions.allowsFiles && !action.conditions.allowsFolders && !action.conditions.allowsContainer {
-            return L10n.tr("至少选择一种显示位置。")
-        }
-        if action.kind == .template {
-            let title = action.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if isUnsafePathComponent(title) { return L10n.tr("模板名称不能是 . 或 ..，也不能包含路径分隔符。") }
-            let fileExtension = action.normalizedTemplateExtension
-            if fileExtension.isEmpty { return L10n.tr("模板扩展名不能为空。") }
-            if isUnsafePathComponent(fileExtension) { return L10n.tr("模板扩展名不能是 . 或 ..，也不能包含路径分隔符。") }
-        }
-        if (action.kind == .shell || action.kind == .appleScript)
-            && (action.script ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return L10n.tr("脚本内容不能为空。")
-        }
-        return nil
-    }
-
     private var editorHeight: CGFloat {
         let preferred: CGFloat = switch action.kind {
         case .shell, .appleScript: 820
@@ -260,12 +304,7 @@ struct ActionEditor: View {
         action.conditions.fileExtensions = ActionConditions.normalizeExtensions(
             extensionText.components(separatedBy: CharacterSet(charactersIn: ",，;； \n"))
         )
-        if let maximum = action.conditions.maximumSelectionCount,
-           maximum < action.conditions.minimumSelectionCount {
-            action.conditions.maximumSelectionCount = action.conditions.minimumSelectionCount
-        }
-        onSave(action)
-        dismiss()
+        if onSave(action) { dismiss() } else { saveConflict = true }
     }
 
     private func chooseScopeDirectory() {
@@ -282,8 +321,8 @@ struct ActionEditor: View {
 
     private func chooseTargetApplication() {
         let oldTarget = action.targetPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let shouldRefreshTitle = oldTarget == nil
-            || oldTarget.map { action.title == automaticApplicationTitle(for: $0) } == true
+        let shouldRefreshTitle = action.title == (action.kind == .terminal ? "在终端打开" : "使用应用打开")
+            || oldTarget.map { action.title == ConfiguredAction.applicationTitle(for: $0, kind: action.kind) } == true
         let panel = NSOpenPanel()
         panel.title = action.kind == .terminal ? L10n.tr("选择终端应用") : L10n.tr("选择打开文件的应用")
         panel.prompt = L10n.tr("选择")
@@ -297,13 +336,13 @@ struct ActionEditor: View {
         let bundle = Bundle(url: url)
         action.bundleIdentifier = bundle?.bundleIdentifier
         if shouldRefreshTitle {
-            action.title = automaticApplicationTitle(for: url)
+            action.title = ConfiguredAction.applicationTitle(for: url, kind: action.kind)
         }
     }
 
     private func chooseTargetDirectory() {
         let oldTarget = action.targetPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let shouldRefreshTitle = oldTarget == nil
+        let shouldRefreshTitle = action.title == "打开常用目录"
             || oldTarget.map { action.title == "打开 \($0.lastPathComponent)" } == true
         let panel = NSOpenPanel()
         panel.title = L10n.tr("选择常用目录")
@@ -316,22 +355,5 @@ struct ActionEditor: View {
         if shouldRefreshTitle {
             action.title = "打开 \(url.lastPathComponent)"
         }
-    }
-
-    private func automaticApplicationTitle(for url: URL) -> String {
-        let bundle = Bundle(url: url)
-        let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? url.deletingPathExtension().lastPathComponent
-        return action.kind == .terminal ? "在 \(name) 打开" : "使用 \(name) 打开"
-    }
-
-    private func isUnsafePathComponent(_ value: String) -> Bool {
-        value == "."
-            || value == ".."
-            || value.contains("/")
-            || value.contains("\\")
-            || value.contains(":")
-            || value.unicodeScalars.contains("\0")
     }
 }

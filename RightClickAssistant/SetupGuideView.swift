@@ -9,11 +9,17 @@ struct SetupGuideView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.tr("开始使用右键助手"))
-                    .font(.title2.bold())
-                Text(L10n.tr("启用 Finder 扩展后，在文件、文件夹或空白处右键使用动作。"))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 14) {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable()
+                    .frame(width: 54, height: 54)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(L10n.tr("开始使用右键助手"))
+                        .font(.title2.bold())
+                    Text(L10n.tr("启用 Finder 扩展后，在文件、文件夹或空白处右键使用动作。"))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             ScrollView {
@@ -26,6 +32,7 @@ struct SetupGuideView: View {
                             Button(L10n.tr("打开登录项与扩展设置")) {
                                 FIFinderSyncController.showExtensionManagementInterface()
                             }
+                            .assistantButton(prominent: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(6)
@@ -37,6 +44,7 @@ struct SetupGuideView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(L10n.tr("选择一个本地文件夹，在 Finder 中打开后右键空白处，查找“新建文本文件”或“右键助手”。"))
                             Button(L10n.tr("选择文件夹并在 Finder 中打开"), action: openTestFolder)
+                                .assistantButton()
                             Text(L10n.tr("此按钮只打开文件夹，不会创建或修改文件。也可选中文件或文件夹，检查“复制路径”等动作。"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -68,11 +76,13 @@ struct SetupGuideView: View {
             HStack {
                 Spacer()
                 Button(L10n.tr("完成")) { dismiss() }
+                    .assistantButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
-        .frame(width: 580, height: 620)
+        .frame(width: 600, height: min(650, (NSScreen.main?.visibleFrame.height ?? 710) - 60))
+        .background { AssistantBackdrop(subdued: true) }
         .alert(L10n.tr("无法打开文件夹"), isPresented: $showsOpenError) {
             Button(L10n.tr("好"), role: .cancel) { }
         } message: {
@@ -102,25 +112,24 @@ struct FinderExtensionStatusView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Label(
-                L10n.tr(isEnabled ? "Finder 扩展已启用" : "尚未检测到扩展启用"),
-                systemImage: isEnabled ? "checkmark.circle.fill" : "exclamationmark.circle"
-            )
-            .foregroundStyle(isEnabled ? Color.green : Color.orange)
+            HStack {
+                Label(
+                    L10n.tr(isEnabled ? "Finder 扩展已启用" : "尚未检测到扩展启用"),
+                    systemImage: isEnabled ? "checkmark.circle.fill" : "exclamationmark.circle"
+                )
+                .foregroundStyle(isEnabled ? Color.green : Color.orange)
+                .fixedSize()
                 Spacer()
-                Button(L10n.tr("重启应用"), systemImage: "arrow.clockwise.circle") {
-                    confirmsRestart = true
+                ViewThatFits(in: .horizontal) {
+                    statusButtons.labelStyle(.titleAndIcon)
+                    statusButtons.labelStyle(.titleOnly)
                 }
-                .disabled(store.runningExecutionCount > 0)
-                Button(L10n.tr("刷新状态"), systemImage: "arrow.clockwise", action: refresh)
-                    .labelStyle(.titleAndIcon)
             }
-          Text(L10n.tr(store.runningExecutionCount > 0
-              ? "有动作正在执行，请等待完成后再重启。"
-              : "若系统开关已开启但状态未更新，可重启应用重新检测。重启不会更改系统扩展开关。"))
-              .font(.caption)
-              .foregroundStyle(.secondary)
+            Text(L10n.tr(store.runningExecutionCount > 0
+                ? "有动作正在执行，请等待完成后再重启。"
+                : "若系统开关已开启但状态未更新，可重启应用重新检测。重启不会更改系统扩展开关。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .confirmationDialog(L10n.tr("重启右键助手？"), isPresented: $confirmsRestart) {
             Button(L10n.tr("重启应用")) {
@@ -145,6 +154,17 @@ struct FinderExtensionStatusView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
         }
+    }
+
+    private var statusButtons: some View {
+        HStack {
+            Button(L10n.tr("重启应用"), systemImage: "arrow.clockwise.circle") {
+                confirmsRestart = true
+            }
+            .disabled(store.runningExecutionCount > 0)
+            Button(L10n.tr("刷新状态"), systemImage: "arrow.clockwise", action: refresh)
+        }
+        .fixedSize()
     }
 
     private func refresh() {

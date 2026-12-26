@@ -33,8 +33,19 @@ struct UpdateSmoke {
         }
         precondition(AppVersion("v1.0") == AppVersion("1.0.0+build.21"))
         precondition(AppVersion("1.0.0.0") == AppVersion("1.0.0"))
-        for value in ["", "v", "garbage", "1..0", "1.0.-1", "1.0.0-", "-1.0.0"] {
+        for value in ["", "v", "garbage", "1..0", "1.0.-1", "1.0.0-", "-1.0.0",
+                      "1.0.0+", "1.0.0+build..3", "1+two+three", "1.0+bad value"] {
             precondition(AppVersion(value) == nil, "无效版本：\(value)")
+        }
+        let variants = ["A", "a", "0", "02", "2", "10", "999999999999999999999", "rc01", "rc1", "rc10"]
+            .map { AppVersion("3.0.1-\($0)")! }
+        for a in variants {
+            for b in variants {
+                precondition([a < b, a == b, b < a].filter { $0 }.count == 1, "预发布版本顺序不确定")
+                for c in variants where a < b && b < c {
+                    precondition(a < c, "预发布版本比较必须可传递")
+                }
+            }
         }
         let decoder = JSONDecoder()
         let manifest = try decoder.decode(UpdateManifest.self, from: manifestData())
@@ -47,7 +58,12 @@ struct UpdateSmoke {
         ]))
         precondition(candidates.urls.count == 2 && candidates.urls[0].host == "github.com")
         _ = try decoder.decode(UpdateManifest.self, from: manifestData(urls: "https://github.com/repo/app.dmg"))
-        for invalid in [manifestData(hash: "bad"), manifestData(size: 0), manifestData(version: "oops"), manifestData(urls: "http://github.com/app.dmg"), manifestData(urls: "https://github.com/error.html")] {
+        let invalidLinks = [
+            "http://github.com/app.dmg", "https://github.com/error.html", "https://:443/app.dmg",
+            "https://example.org:0/app.dmg", "https://example.org:65536/app.dmg", "https://name@example.org/app.dmg"
+        ]
+        let invalidMetadata = [manifestData(hash: "bad"), manifestData(size: 0), manifestData(version: "oops")]
+        for invalid in invalidMetadata + invalidLinks.map({ manifestData(urls: $0) }) {
             do { _ = try decoder.decode(UpdateManifest.self, from: invalid); preconditionFailure("接受了无效清单") } catch {}
         }
 
@@ -70,17 +86,36 @@ struct UpdateSmoke {
         defer { try? FileManager.default.removeItem(at: downloads) }
         let stale = downloads.appendingPathComponent(UpdateClient.downloadDirectoryPrefix + UUID().uuidString)
         let unrelated = downloads.appendingPathComponent("Other-\(UUID().uuidString)")
+        let similar = downloads.appendingPathComponent(UpdateClient.downloadDirectoryPrefix + "notes.txt")
+        let recent = downloads.appendingPathComponent(UpdateClient.downloadDirectoryPrefix + UUID().uuidString)
+        let otherContents = downloads.appendingPathComponent(UpdateClient.downloadDirectoryPrefix + UUID().uuidString)
+        let nested = downloads.appendingPathComponent(UpdateClient.downloadDirectoryPrefix + UUID().uuidString)
+        try FileManager.default.createDirectory(at: nested.appendingPathComponent("RightClickAssistant.dmg"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: recent, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherContents, withIntermediateDirectories: true)
+        try Data().write(to: similar)
+        try Data().write(to: otherContents.appendingPathComponent("notes.txt"))
+        try Data().write(to: recent.appendingPathComponent("RightClickAssistant.dmg"))
         try Data("dmg".utf8).write(to: stale.appendingPathComponent("RightClickAssistant.dmg"))
+        for url in [stale, similar, otherContents, nested] {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: url.path)
+        }
         UpdateClient.removeStaleDownloads(in: downloads)
         precondition(!FileManager.default.fileExists(atPath: stale.path), "旧安装包目录未清理")
-        precondition(FileManager.default.fileExists(atPath: unrelated.path), "不应删除无关目录")
+        for url in [unrelated, similar, recent, otherContents, nested] {
+            precondition(FileManager.default.fileExists(atPath: url.path), "不应删除无关文件或最近下载的安装包")
+        }
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ManifestProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
+        do {
+            _ = try await UpdateClient.check(session: session, url: URL(string: "http://updates.example/manifest")!)
+            preconditionFailure("不应请求非 HTTPS 清单")
+        } catch UpdateError.invalidManifest {}
         let checked = try await UpdateClient.check(session: session, url: URL(string: "https://updates.example/manifest")!)
         precondition(checked.version == "1.1.0")
         do {

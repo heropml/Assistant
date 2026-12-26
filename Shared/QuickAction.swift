@@ -42,6 +42,15 @@ enum BuiltInOperation: String, Codable, Sendable {
     case copyName
     case cut
     case paste
+
+    var defaultTitle: String {
+        switch self {
+        case .copyPath: "复制路径"
+        case .copyName: "复制文件名"
+        case .cut: "剪切"
+        case .paste: "粘贴已剪切项目"
+        }
+    }
 }
 
 enum PathCopyFormat: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -127,13 +136,24 @@ final class ActionMatchContext {
 
     let urls: [URL]
     let isContainer: Bool
+    let isExample: Bool
+    var count: Int { isExample ? items.count : urls.count }
     private let fileManager: FileManager
     private var resolvedPrefixes: [String: String] = [:]
 
     init(urls: [URL], isContainer: Bool, fileManager: FileManager = .default) {
         self.urls = urls
         self.isContainer = isContainer
+        self.isExample = false
         self.fileManager = fileManager
+    }
+
+    init(exampleItems: [Item], isContainer: Bool) {
+        self.urls = []
+        self.isContainer = isContainer
+        self.isExample = true
+        self.fileManager = .default
+        self.items = exampleItems
     }
 
     lazy var items: [Item] = urls.map { url in
@@ -200,13 +220,13 @@ struct ActionConditions: Codable, Equatable, Sendable {
     }
 
     func matches(context: ActionMatchContext) -> Bool {
-        guard !context.urls.isEmpty else { return false }
+        guard (1...SharedPreferences.maximumExecutionTargets).contains(context.count) else { return false }
         if context.isContainer {
-            return allowsContainer && matchesPaths(context)
+            return context.count == 1 && allowsContainer && matchesPaths(context)
         }
 
-        guard context.urls.count >= minimumSelectionCount else { return false }
-        if let maximumSelectionCount, context.urls.count > maximumSelectionCount { return false }
+        guard context.count >= minimumSelectionCount else { return false }
+        if let maximumSelectionCount, context.count > maximumSelectionCount { return false }
 
         for item in context.items {
             if item.isDirectory {
@@ -231,6 +251,7 @@ struct ActionConditions: Codable, Equatable, Sendable {
 
     private func matchesPaths(_ context: ActionMatchContext) -> Bool {
         guard !pathPrefixes.isEmpty else { return true }
+        if context.isExample { return pathPrefixes.contains("/") }
         let prefixes = pathPrefixes.map { context.resolvedPrefix($0) }
         return context.resolvedPaths.allSatisfy { path in
             return prefixes.contains { prefix in
@@ -259,6 +280,8 @@ struct ConfiguredAction: Codable, Identifiable, Equatable, Sendable {
     var bundleIdentifier: String?
     var templateExtension: String?
     var templateContent: String?
+    /// Only templates with a pattern opt in to placeholder expansion.
+    var templateNamePattern: String?
     var script: String?
     /// Seconds before a script's process group is stopped; nil uses the default.
     var scriptTimeout: Int?
@@ -281,6 +304,7 @@ struct ConfiguredAction: Codable, Identifiable, Equatable, Sendable {
         bundleIdentifier: String? = nil,
         templateExtension: String? = nil,
         templateContent: String? = nil,
+        templateNamePattern: String? = nil,
         script: String? = nil,
         scriptTimeout: Int? = nil
     ) {
@@ -298,6 +322,7 @@ struct ConfiguredAction: Codable, Identifiable, Equatable, Sendable {
         self.bundleIdentifier = bundleIdentifier
         self.templateExtension = templateExtension
         self.templateContent = templateContent
+        self.templateNamePattern = templateNamePattern
         self.script = script
         self.scriptTimeout = scriptTimeout
     }
@@ -318,6 +343,7 @@ struct ConfiguredAction: Codable, Identifiable, Equatable, Sendable {
         bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
         templateExtension = try container.decodeIfPresent(String.self, forKey: .templateExtension)
         templateContent = try container.decodeIfPresent(String.self, forKey: .templateContent)
+        templateNamePattern = try container.decodeIfPresent(String.self, forKey: .templateNamePattern)
         script = try container.decodeIfPresent(String.self, forKey: .script)
         scriptTimeout = try container.decodeIfPresent(Int.self, forKey: .scriptTimeout)
     }
@@ -349,6 +375,52 @@ struct ConfiguredAction: Codable, Identifiable, Equatable, Sendable {
     var normalizedTemplateExtension: String {
         let value = (templateExtension ?? "txt").trimmingCharacters(in: .whitespacesAndNewlines)
         return value.hasPrefix(".") ? String(value.dropFirst()) : value
+    }
+
+    /// Import and editing share structural checks. Files can live on an offline drive.
+    var validationMessage: String? {
+        func absolutePath(_ value: String) -> Bool {
+            value.hasPrefix("/") && !value.contains("\0")
+        }
+        func unsafeComponent(_ value: String) -> Bool {
+            value == "." || value == ".." || value.contains { "/\\:\0".contains($0) }
+        }
+
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L10n.tr("菜单名称不能为空。") }
+        if !conditions.allowsFiles && !conditions.allowsFolders && !conditions.allowsContainer {
+            return L10n.tr("至少选择一种显示位置。")
+        }
+        if conditions.allowsFiles || conditions.allowsFolders,
+           let maximum = conditions.maximumSelectionCount, maximum < conditions.minimumSelectionCount {
+            return L10n.tr("最多选择数量不能小于最少选择数量。")
+        }
+        if !conditions.pathPrefixes.allSatisfy(absolutePath) { return L10n.tr("作用目录必须使用绝对路径。") }
+        switch kind {
+        case .builtIn:
+            if builtInOperation == nil { return L10n.tr("缺少基础动作类型。") }
+        case .application, .terminal:
+            if let targetPath {
+                if !absolutePath(targetPath) { return L10n.tr("请选择有效的应用。") }
+            } else if (bundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.tr("请选择有效的应用。")
+            }
+        case .directory:
+            if !absolutePath(targetPath ?? "") { return L10n.tr("请选择有效的常用目录。") }
+        case .template:
+            let stem = (templateNamePattern ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
+            if stem.isEmpty { return L10n.tr("模板文件名不能为空。") }
+            if unsafeComponent(stem) { return L10n.tr("模板名称不能是 . 或 ..，也不能包含路径分隔符。") }
+            if normalizedTemplateExtension.isEmpty { return L10n.tr("模板扩展名不能为空。") }
+            if unsafeComponent(normalizedTemplateExtension) {
+                return L10n.tr("模板扩展名不能是 . 或 ..，也不能包含路径分隔符。")
+            }
+        case .shell, .appleScript:
+            if (script ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.tr("脚本内容不能为空。")
+            }
+            if script?.contains("\0") == true { return L10n.tr("脚本包含无效的空字符。") }
+        }
+        return nil
     }
 
     func installedApplicationURL(workspace: NSWorkspace = .shared) -> URL? {
@@ -410,8 +482,10 @@ struct AssistantConfiguration: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        actions = try container.decodeIfPresent([ConfiguredAction].self, forKey: .actions) ?? []
-        groups = try container.decodeIfPresent([ActionGroup].self, forKey: .groups) ?? []
+        // An explicit empty list is valid. A missing list must not replace the backup.
+        actions = try container.decode([ConfiguredAction].self, forKey: .actions)
+        groups = version < 3 && !container.contains(.groups)
+            ? [] : try container.decode([ActionGroup].self, forKey: .groups)
         showsFavoritesAtTopLevel = try container.decodeIfPresent(Bool.self, forKey: .showsFavoritesAtTopLevel) ?? true
     }
 
@@ -502,6 +576,40 @@ struct AssistantConfiguration: Codable, Equatable, Sendable {
     }
 }
 
+/// Finder and the preview use the same ordering, including overflow favorites.
+struct ActionMenu {
+    struct Section: Identifiable {
+        let group: ActionGroup?
+        let actions: [ConfiguredAction]
+        var id: String { group.map { "group:\($0.id)" } ?? "ungrouped" }
+    }
+
+    let favorites: [ConfiguredAction]
+    let sections: [Section]
+    var visibleCount: Int { favorites.count + sections.reduce(0) { $0 + $1.actions.count } }
+
+    init(configuration: AssistantConfiguration, context: ActionMatchContext) {
+        var topLevel: [ConfiguredAction] = []
+        var grouped: [String?: [ConfiguredAction]] = [:]
+        for action in configuration.actions where action.isEnabled && action.conditions.matches(context: context) {
+            if configuration.showsFavoritesAtTopLevel && action.isFavorite
+                && topLevel.count < AssistantConfiguration.maximumTopLevelFavorites {
+                topLevel.append(action)
+            } else {
+                grouped[action.groupID, default: []].append(action)
+            }
+        }
+        favorites = topLevel
+        var sections = configuration.groups.compactMap { group in
+            grouped[group.id].map { Section(group: group, actions: $0) }
+        }
+        if let ungrouped = grouped[nil] {
+            sections.append(Section(group: nil, actions: ungrouped))
+        }
+        self.sections = sections
+    }
+}
+
 enum ConfigurationLoadIssue: Equatable, Sendable {
     case corruptedData
     case unsupportedVersion(Int)
@@ -551,40 +659,37 @@ enum ConfigurationTransfer {
     enum TransferError: LocalizedError {
         case unsupportedVersion(Int)
         case invalidConfiguration
+        case invalidAction(String, String)
 
         var errorDescription: String? {
             switch self {
             case .unsupportedVersion(let version): L10n.tr("无法导入版本 %@ 的配置，请使用兼容版本的右键助手。", String(describing: version))
             case .invalidConfiguration: L10n.tr("配置格式无效，或包含重复标识、空名称或无效分组。")
+            case let .invalidAction(title, reason): L10n.tr("动作“%@”无效。%@", title, reason)
             }
         }
     }
 
-    private struct Envelope: Decodable {
-        let version: Int
-        let actions: [ConfiguredAction]
-        let groups: [ActionGroup]
-        let showsFavoritesAtTopLevel: Bool?
-    }
-
     static func decode(_ data: Data) throws -> AssistantConfiguration {
-        let envelope = try JSONDecoder().decode(Envelope.self, from: data)
-        guard (1...AssistantConfiguration.currentVersion).contains(envelope.version) else {
-            throw TransferError.unsupportedVersion(envelope.version)
+        let decoder = JSONDecoder()
+        let version = try decoder.decode(ConfigurationVersionEnvelope.self, from: data).version
+        guard (1...AssistantConfiguration.currentVersion).contains(version) else {
+            throw TransferError.unsupportedVersion(version)
         }
+        let envelope = try decoder.decode(AssistantConfiguration.self, from: data)
         let groupIDs = Set(envelope.groups.map(\.id))
         guard Set(envelope.actions.map(\.id)).count == envelope.actions.count,
               groupIDs.count == envelope.groups.count,
               envelope.groups.allSatisfy({ !$0.id.isEmpty && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
               envelope.actions.allSatisfy({ action in
-                  !action.id.isEmpty && !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                      && (action.groupID.map { groupIDs.contains($0) } ?? true)
-                      && (action.kind != .builtIn || action.builtInOperation != nil)
+                  !action.id.isEmpty && (action.groupID.map { groupIDs.contains($0) } ?? true)
               }) else { throw TransferError.invalidConfiguration }
-        return AssistantConfiguration(
-            version: envelope.version, actions: envelope.actions, groups: envelope.groups,
-            showsFavoritesAtTopLevel: envelope.showsFavoritesAtTopLevel ?? true
-        ).normalized()
+        for action in envelope.actions {
+            if let reason = action.validationMessage {
+                throw TransferError.invalidAction(action.localizedTitle, reason)
+            }
+        }
+        return envelope.normalized()
     }
 
     static func encode(_ configuration: AssistantConfiguration) throws -> Data {
@@ -618,7 +723,7 @@ enum SharedPreferences {
 
     private static let executionRequestKeyPrefix = "executionRequestV1."
     private static let executionRequestLifetime: TimeInterval = 30
-    private static let maximumExecutionTargets = 4_096
+    static let maximumExecutionTargets = 4_096
 
     private static let legacyEnabledActionIDsKey = "enabledActionIDs"
     private static let legacyOrderedActionIDsKey = "orderedActionIDs"
@@ -626,11 +731,12 @@ enum SharedPreferences {
 
     // Localized strings read the language from this suite on every lookup, so
     // create the UserDefaults object once instead of once per access.
-    private final class DefaultsBox: @unchecked Sendable {
-        let value = UserDefaults(suiteName: SharedPreferences.suiteName) ?? .standard
+    final class DefaultsBox: @unchecked Sendable {
+        let value: UserDefaults
+        init(_ value: UserDefaults) { self.value = value }
     }
 
-    private static let sharedDefaults = DefaultsBox()
+    private static let sharedDefaults = DefaultsBox(UserDefaults(suiteName: suiteName) ?? .standard)
 
     static var defaults: UserDefaults { sharedDefaults.value }
 
@@ -640,25 +746,10 @@ enum SharedPreferences {
 
     static func loadConfiguration(defaults: UserDefaults = defaults) -> ConfigurationLoadResult {
         defaults.synchronize()
-        guard let data = defaults.data(forKey: configurationKey) else {
-            if let lastKnownGoodData = defaults.data(forKey: lastKnownGoodConfigurationKey),
-               let lastKnownGood = try? JSONDecoder().decode(
-                   AssistantConfiguration.self,
-                   from: lastKnownGoodData
-               ),
-               lastKnownGood.version <= AssistantConfiguration.currentVersion {
-                let restored = lastKnownGood.normalized()
-                if canPersistRecoveryState, let restoredData = encoded(restored) {
-                    defaults.set(restoredData, forKey: configurationKey)
-                    defaults.removeObject(forKey: configurationLoadIssueKey)
-                    defaults.synchronize()
-                }
-                return ConfigurationLoadResult(
-                    configuration: restored,
-                    issue: nil,
-                    recoveredFromLastKnownGood: true
-                )
-            }
+        let primary = defaults.object(forKey: configurationKey)
+        // A backup can itself be damaged or from a newer app. Treat it like
+        // the primary before deciding whether this is a first launch.
+        guard let stored = primary ?? defaults.object(forKey: lastKnownGoodConfigurationKey) else {
             let migrated = migrateLegacy(defaults: defaults)
             rememberLastKnownGood(migrated, defaults: defaults)
             return ConfigurationLoadResult(
@@ -668,9 +759,12 @@ enum SharedPreferences {
             )
         }
 
+        guard let data = stored as? Data else {
+            let original = try? PropertyListSerialization.data(fromPropertyList: stored, format: .binary, options: 0)
+            return recover(from: original, issue: .corruptedData, defaults: defaults)
+        }
         do {
-            if let version = try? JSONDecoder().decode(ConfigurationVersionEnvelope.self, from: data).version,
-               version > AssistantConfiguration.currentVersion {
+            if let version = newerVersion(in: data) {
                 return recover(
                     from: data,
                     issue: .unsupportedVersion(version),
@@ -678,9 +772,12 @@ enum SharedPreferences {
                 )
             }
             let decoded = try JSONDecoder().decode(AssistantConfiguration.self, from: data)
+            guard decoded.version > 0 else {
+                return recover(from: data, issue: .corruptedData, defaults: defaults)
+            }
             let normalized = decoded.normalized()
             if canPersistRecoveryState,
-               normalized != decoded,
+               primary == nil || normalized != decoded,
                let normalizedData = encoded(normalized) {
                 defaults.set(normalizedData, forKey: configurationKey)
                 defaults.synchronize()
@@ -692,11 +789,17 @@ enum SharedPreferences {
             return ConfigurationLoadResult(
                 configuration: normalized,
                 issue: nil,
-                recoveredFromLastKnownGood: false
+                recoveredFromLastKnownGood: primary == nil
             )
         } catch {
             return recover(from: data, issue: .corruptedData, defaults: defaults)
         }
+    }
+
+    private static func newerVersion(in data: Data) -> Int? {
+        guard let version = try? JSONDecoder().decode(ConfigurationVersionEnvelope.self, from: data).version,
+              version > AssistantConfiguration.currentVersion else { return nil }
+        return version
     }
 
     static func encoded(_ configuration: AssistantConfiguration) -> Data? {
@@ -706,8 +809,16 @@ enum SharedPreferences {
     @discardableResult
     static func saveConfiguration(
         _ configuration: AssistantConfiguration,
-        defaults: UserDefaults = defaults
+        defaults: UserDefaults = defaults,
+        replacingAfterConfirmation: Bool = false
     ) -> Bool {
+        // Another instance may have upgraded the on-disk configuration since launch.
+        defaults.synchronize()
+        if let stored = defaults.data(forKey: configurationKey) ?? defaults.data(forKey: lastKnownGoodConfigurationKey),
+           let version = newerVersion(in: stored) {
+            guard replacingAfterConfirmation else { return false }
+            _ = recover(from: stored, issue: .unsupportedVersion(version), defaults: defaults)
+        }
         guard let data = encoded(configuration) else { return false }
         defaults.set(data, forKey: configurationKey)
         defaults.set(data, forKey: lastKnownGoodConfigurationKey)
@@ -723,11 +834,10 @@ enum SharedPreferences {
         defaults: UserDefaults = defaults,
         createdAt: Date = Date()
     ) -> URL? {
+        guard !actionID.isEmpty, (1...maximumExecutionTargets).contains(urls.count),
+              !isContainer || urls.count == 1 else { return nil }
         let paths = urls.map { $0.standardizedFileURL.path }
-        guard !actionID.isEmpty,
-              !paths.isEmpty,
-              paths.count <= maximumExecutionTargets,
-              zip(urls, paths).allSatisfy({ url, path in
+        guard zip(urls, paths).allSatisfy({ url, path in
                   url.isFileURL && path.hasPrefix("/") && !path.contains("\0")
               }) else {
             return nil
@@ -779,6 +889,7 @@ enum SharedPreferences {
               !request.actionID.isEmpty,
               !request.paths.isEmpty,
               request.paths.count <= maximumExecutionTargets,
+              !request.isContainer || request.paths.count == 1,
               request.paths.allSatisfy({ $0.hasPrefix("/") && !$0.contains("\0") }),
               now.timeIntervalSince(request.createdAt) >= -5,
               now.timeIntervalSince(request.createdAt) <= executionRequestLifetime else {
@@ -867,11 +978,11 @@ enum SharedPreferences {
     }
 
     private static func recover(
-        from failedData: Data,
+        from failedData: Data?,
         issue: ConfigurationLoadIssue,
         defaults: UserDefaults
     ) -> ConfigurationLoadResult {
-        if canPersistRecoveryState {
+        if canPersistRecoveryState, let failedData {
             if let currentRecovery = defaults.data(forKey: configurationRecoveryDataKey),
                currentRecovery != failedData {
                 defaults.set(currentRecovery, forKey: previousConfigurationRecoveryDataKey)
@@ -883,7 +994,7 @@ enum SharedPreferences {
 
         if let lastKnownGoodData = defaults.data(forKey: lastKnownGoodConfigurationKey),
            let lastKnownGood = try? JSONDecoder().decode(AssistantConfiguration.self, from: lastKnownGoodData),
-           lastKnownGood.version <= AssistantConfiguration.currentVersion {
+           (1...AssistantConfiguration.currentVersion).contains(lastKnownGood.version) {
             return ConfigurationLoadResult(
                 configuration: lastKnownGood.normalized(),
                 issue: issue,
@@ -918,23 +1029,30 @@ private struct LegacyApplicationAction: Codable {
 extension ConfiguredAction {
     var localizedTitle: String { displayTitle(language: .current) }
 
+    private static func applicationName(for url: URL) -> String {
+        let bundle = Bundle(url: url)
+        return (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+    }
+
+    static func applicationTitle(for url: URL, kind: ActionKind) -> String {
+        let name = applicationName(for: url)
+        return kind == .terminal ? "在 \(name) 打开" : "使用 \(name) 打开"
+    }
+
     func displayTitle(language: AppLanguage) -> String {
+        guard language != .simplifiedChinese else { return title }
         let standard: String?
         switch kind {
         case .builtIn:
-            switch builtInOperation {
-            case .copyPath: standard = "复制路径"
-            case .copyName: standard = "复制文件名"
-            case .cut: standard = "剪切"
-            case .paste: standard = "粘贴已剪切项目"
-            case nil: standard = nil
-            }
+            standard = builtInOperation?.defaultTitle
         case .terminal: standard = "在终端打开"
         case .application: standard = "使用应用打开"
         case .directory: standard = "打开常用目录"
         case .template:
             switch title {
-            case "新建文本文件", "新建 Markdown 文件", "新建 JSON 文件", "新建 YAML 文件",
+            case "新建文本文件", "新建每日笔记", "新建 Markdown 文件", "新建 JSON 文件", "新建 YAML 文件",
                  "新建 Shell 文件", "新建 Python 文件", "新建 HTML 文件":
                 standard = title
             default:
@@ -944,6 +1062,19 @@ extension ConfiguredAction {
         case .appleScript: standard = "运行 AppleScript"
         }
         if title == standard { return L10n.text(title, language: language) }
+        if (kind == .application || kind == .terminal), let targetPath,
+           title.hasPrefix(kind == .terminal ? "在 " : "使用 "), title.hasSuffix(" 打开") {
+            let url = URL(fileURLWithPath: targetPath, isDirectory: true)
+            var name = url.deletingPathExtension().lastPathComponent
+            let key = kind == .terminal ? "在 %@ 打开" : "使用 %@ 打开"
+            // Avoid reading bundle metadata for the usual filename-based title.
+            if title != L10n.text(key, arguments: [name], language: .simplifiedChinese) {
+                name = Self.applicationName(for: url)
+            }
+            if title == L10n.text(key, arguments: [name], language: .simplifiedChinese) {
+                return L10n.text(key, arguments: [name], language: language)
+            }
+        }
         if kind == .directory, let targetPath {
             let name = URL(fileURLWithPath: targetPath).lastPathComponent
             if title == "打开 \(name)" { return L10n.text("打开 %@", arguments: [name], language: language) }

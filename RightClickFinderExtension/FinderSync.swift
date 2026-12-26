@@ -103,33 +103,27 @@ final class FinderSync: FIFinderSync {
         let language = AppLanguage.current
         let brandTitle = L10n.text("右键助手", language: language)
         let matchContext = ActionMatchContext(urls: urls, isContainer: isContainer)
-        let applicable = configuration.actions.filter { $0.isEnabled && $0.conditions.matches(context: matchContext) }
+        let menu = ActionMenu(configuration: configuration, context: matchContext)
         finderLog.info(
-            "Building menu kind=\(menuKind.rawValue, privacy: .public) targets=\(urls.count, privacy: .public) applicable=\(applicable.count, privacy: .public)"
+            "Building menu kind=\(menuKind.rawValue, privacy: .public) targets=\(urls.count, privacy: .public) applicable=\(menu.visibleCount, privacy: .public)"
         )
-        guard !applicable.isEmpty else { return nil }
+        guard menu.visibleCount > 0 else { return nil }
 
-        let favorites = configuration.showsFavoritesAtTopLevel
-            ? Array(applicable.filter(\.isFavorite).prefix(AssistantConfiguration.maximumTopLevelFavorites))
-            : []
-        let favoriteIDs = Set(favorites.map(\.id))
-        let remaining = applicable.filter { !favoriteIDs.contains($0.id) }
         let root = NSMenu(title: brandTitle)
 
-        for action in favorites {
+        for action in menu.favorites {
             root.addItem(menuItem(for: action, urls: urls, isContainer: isContainer, language: language))
         }
 
-        if !favorites.isEmpty && !remaining.isEmpty {
+        if !menu.favorites.isEmpty && !menu.sections.isEmpty {
             root.addItem(.separator())
         }
 
-        if !remaining.isEmpty {
+        if !menu.sections.isEmpty {
             let assistantItem = NSMenuItem(title: brandTitle, action: nil, keyEquivalent: "")
             assistantItem.image = brandImage(pointSize: 16, language: language)
             let submenu = buildSubmenu(
-                actions: remaining,
-                groups: configuration.groups,
+                sections: menu.sections,
                 urls: urls,
                 isContainer: isContainer,
                 language: language
@@ -142,7 +136,7 @@ final class FinderSync: FIFinderSync {
 
     @objc private func performAction(_ sender: NSMenuItem) {
         finderLog.info(
-            "Performing menu action tag=\(sender.tag, privacy: .public) title=\(sender.title, privacy: .public)"
+            "Performing menu action tag=\(sender.tag, privacy: .public) title=\(sender.title, privacy: .private)"
         )
         guard let context = menuActionContexts[sender.tag] else {
             finderLog.error("Missing action context for menu tag \(sender.tag, privacy: .public)")
@@ -154,7 +148,7 @@ final class FinderSync: FIFinderSync {
             urls: context.urls,
             isContainer: context.isContainer
         ) else {
-            Self.showError(L10n.tr("无法执行动作"), detail: L10n.tr("右键助手主程序未安装或无法启动。"))
+            Self.showError(L10n.tr("无法执行动作"), detail: L10n.tr("执行请求无效。"))
             return
         }
         let openConfiguration = NSWorkspace.OpenConfiguration()
@@ -187,42 +181,26 @@ final class FinderSync: FIFinderSync {
     }
 
     private func buildSubmenu(
-        actions: [ConfiguredAction],
-        groups: [ActionGroup],
+        sections: [ActionMenu.Section],
         urls: [URL],
         isContainer: Bool,
         language: AppLanguage
     ) -> NSMenu {
         let submenu = NSMenu(title: L10n.text("右键助手", language: language))
-        var hasRenderedSection = false
-
-        for group in groups {
-            let groupActions = actions.filter { $0.groupID == group.id }
-            guard !groupActions.isEmpty else { continue }
-            if hasRenderedSection {
-                submenu.addItem(.separator())
+        for (index, section) in sections.enumerated() {
+            if index > 0 { submenu.addItem(.separator()) }
+            if let group = section.group {
+                let groupTitle = group.displayTitle(language: language)
+                let groupItem = NSMenuItem(title: groupTitle, action: nil, keyEquivalent: "")
+                groupItem.image = cyberSymbolImage(
+                    named: group.symbolName,
+                    fallbackName: "folder.fill",
+                    description: groupTitle
+                )
+                groupItem.isEnabled = false
+                submenu.addItem(groupItem)
             }
-            let groupTitle = group.displayTitle(language: language)
-            let groupItem = NSMenuItem(title: groupTitle, action: nil, keyEquivalent: "")
-            groupItem.image = cyberSymbolImage(
-                named: group.symbolName,
-                fallbackName: "folder.fill",
-                description: groupTitle
-            )
-            groupItem.isEnabled = false
-            submenu.addItem(groupItem)
-            for action in groupActions {
-                submenu.addItem(menuItem(for: action, urls: urls, isContainer: isContainer, language: language))
-            }
-            hasRenderedSection = true
-        }
-
-        let ungroupedActions = actions.filter { $0.groupID == nil }
-        if !ungroupedActions.isEmpty {
-            if hasRenderedSection {
-                submenu.addItem(.separator())
-            }
-            for action in ungroupedActions {
+            for action in section.actions {
                 submenu.addItem(menuItem(for: action, urls: urls, isContainer: isContainer, language: language))
             }
         }

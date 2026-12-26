@@ -39,10 +39,12 @@ struct ActionStoreSmoke {
         try testShellQuotedPaths()
         try testPreparedExecution(in: root, defaults: defaults)
         try testSameDirectoryPaste(in: root, defaults: defaults)
+        try testPartialPaste(in: root, defaults: defaults)
         try testTemplatePathConfinement(in: root, defaults: defaults)
         try testMissingTargetFails(in: root, defaults: defaults)
         try testScriptStandardInputIsEOF(in: root, defaults: defaults)
         testScriptOutputIsBounded(in: root, defaults: defaults)
+        testTruncatedUTF8Output(in: root, defaults: defaults)
         testInfiniteOutputCannotBypassTimeout(in: root, defaults: defaults)
         testScriptTimeoutTerminatesChildren(in: root, defaults: defaults)
         try testConfiguredScriptTimeout(in: root, defaults: defaults)
@@ -52,9 +54,71 @@ struct ActionStoreSmoke {
         try testConcurrentTemplateCreation(in: root)
         try testDanglingTemplateName(in: root)
         try testImportPersistence(defaults: defaults)
+        try testNewerConfigurationProtection()
+        testMultipleStores()
+        try testApplicationTitles(in: root, defaults: defaults)
         try await testExecutionFeedback(in: root, defaults: defaults)
 
         print("宿主执行器测试通过")
+    }
+
+    private static func testMultipleStores() {
+        let suite = "com.local.RightClickAssistant.multiple-stores.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = ActionStore(defaults: defaults)
+        let second = ActionStore(defaults: UserDefaults(suiteName: suite)!)
+        let action = first.actions[0]
+        precondition(action.isEnabled && action.isFavorite)
+        first.setEnabled(false, for: action)
+        second.setFavorite(false, for: action)
+        precondition(!second.actions[0].isEnabled, "收藏不能撤销另一实例刚保存的启用状态")
+        precondition(first.assign(actionID: action.id, toGroup: "open"))
+        second.refreshConfigurationIfNeeded()
+        let saved = SharedPreferences.configuration(defaults: defaults)
+        precondition(saved == first.configuration && saved == second.configuration)
+        precondition(!saved.actions[0].isFavorite && !saved.actions[0].isEnabled && saved.actions[0].groupID == "open")
+        var draft = action
+        draft.title = "新名称"
+        precondition(!second.upsert(draft, replacing: action), "旧草稿不能覆盖修改过的动作")
+        draft = saved.actions[0]
+        draft.title = "新名称"
+        precondition(second.upsert(draft, replacing: saved.actions[0]))
+        precondition(!first.remove(action), "不能根据旧名称的确认框删除他人刚修改的动作")
+        precondition(first.remove(draft))
+        second.setEnabled(true, for: action)
+        precondition(!second.upsert(draft, replacing: draft))
+        precondition(!second.actions.contains { $0.id == action.id }, "旧窗口不能恢复已删除的动作")
+        let group = first.groups[0]
+        var edited = group
+        edited.title = "文档"
+        precondition(first.saveGroup(edited, replacing: group))
+        precondition(!second.removeGroup(group))
+        precondition(!second.saveGroup(group, replacing: group))
+        precondition(first.removeGroup(edited))
+        precondition(!second.saveGroup(group, replacing: edited))
+        precondition(!second.upsert(second.actions[0], replacing: saved.actions[1]))
+        precondition(second.configuration == first.configuration)
+    }
+
+    private static func testApplicationTitles(in root: URL, defaults: UserDefaults) throws {
+        let app = root.appendingPathComponent("Editor.app", isDirectory: true)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": "com.example.RCATest",
+            "CFBundleDisplayName": "My Editor",
+            "CFBundleName": "Example",
+            "CFBundlePackageType": "APPL"
+        ], format: .xml, options: 0)
+        try info.write(to: contents.appendingPathComponent("Info.plist"))
+        let store = ActionStore(defaults: defaults)
+        for kind: ActionKind in [.application, .terminal] {
+            var action = store.action(fromApplicationURL: app, kind: kind)
+            precondition(action.displayTitle(language: .english) == (kind == .terminal ? "Open in My Editor" : "Open with My Editor"))
+            action.title = kind == .terminal ? "在 我的工具 打开" : "使用 我的工具 打开"
+            precondition(action.displayTitle(language: .english) == action.title)
+        }
     }
 
     private static func testShellQuotedPaths() throws {
@@ -169,6 +233,41 @@ struct ActionStoreSmoke {
         precondition(ActionStore(defaults: defaults).configuration == imported)
     }
 
+    private static func testNewerConfigurationProtection() throws {
+        let suite = "com.local.RightClickAssistant.version-tests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = AssistantConfiguration.defaultValue
+        let future = Data(#"{"version":99,"actions":[{"kind":"unknown"}],"groups":[]}"#.utf8)
+        SharedPreferences.saveConfiguration(original, defaults: defaults)
+        let openStore = ActionStore(defaults: defaults)
+        defaults.set(future, forKey: SharedPreferences.configurationKey)
+        openStore.setEnabled(false, for: original.actions[0])
+        precondition(defaults.data(forKey: SharedPreferences.configurationKey) == future)
+        precondition(openStore.configuration == original && openStore.isConfigurationReadOnly)
+
+        let reopened = ActionStore(defaults: defaults)
+        reopened.removeGroup(original.groups[0])
+        precondition(reopened.isConfigurationReadOnly && reopened.configuration == original)
+        let originalData = try reopened.exportConfigurationData(original: true)
+        let compatibleBackup = try ConfigurationTransfer.decode(reopened.exportConfigurationData())
+        precondition(originalData == future && compatibleBackup == original)
+        precondition(defaults.data(forKey: SharedPreferences.configurationKey) == future)
+        defaults.removeObject(forKey: SharedPreferences.configurationKey)
+        defaults.set(future, forKey: SharedPreferences.lastKnownGoodConfigurationKey)
+        let backupOnly = ActionStore(defaults: defaults)
+        precondition(backupOnly.isConfigurationReadOnly && backupOnly.actions.isEmpty)
+        let exported = try backupOnly.exportConfigurationData(original: true)
+        precondition(exported == future && !backupOnly.hasCompatibleConfiguration)
+        precondition((try? backupOnly.exportConfigurationData()) == nil, "不能把应急空列表导出为备份")
+        precondition(defaults.object(forKey: SharedPreferences.configurationKey) == nil)
+        precondition(defaults.data(forKey: SharedPreferences.lastKnownGoodConfigurationKey) == future)
+        backupOnly.importConfiguration(original)
+        precondition(!backupOnly.isConfigurationReadOnly && backupOnly.configuration == original)
+        precondition(defaults.data(forKey: SharedPreferences.configurationRecoveryDataKey) == future)
+        precondition(ActionStore(defaults: defaults).configuration == original)
+    }
+
     private static func testExecutionFeedback(in root: URL, defaults: UserDefaults) async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let store = ActionStore(defaults: defaults)
@@ -189,6 +288,17 @@ struct ActionStoreSmoke {
         precondition(store.executions.count == 2)
         precondition(store.executions.allSatisfy { $0.outcome == .succeeded && $0.finishedAt != nil })
         precondition(store.executions[0].finishedAt! >= store.executions[1].finishedAt!)
+
+        let cut = ConfiguredAction(kind: .builtIn, title: "剪切", builtInOperation: .cut)
+        store.upsert(cut)
+        let request = SharedPreferences.executionURL(actionID: cut.id, urls: [root], isContainer: false, defaults: defaults)!
+        store.handleExecutionURL(request, terminateAfterExecution: false)
+        while store.runningExecutionCount > 0 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(store.runningExecutionCount == 0)
+        precondition(defaults.stringArray(forKey: SharedPreferences.cutPathsKey) == [root.standardizedFileURL.path],
+                     "后台剪切必须使用当前存储实例的偏好域")
     }
 
     private static func testSortingPersistence(defaults: UserDefaults) {
@@ -225,9 +335,15 @@ struct ActionStoreSmoke {
         ))
 
         let store = ActionStore(defaults: defaults)
-        store.move(actionID: thirdAction.id, before: firstAction.id)
+        store.move(actionID: firstAction.id, to: thirdAction.id)
+        precondition(store.actions.last == firstAction, "应能拖到最后")
+        store.move(actionID: firstAction.id, to: secondAction.id)
+        store.move(actionID: thirdAction.id, to: firstAction.id)
         store.moveGroup(thirdGroup, by: -1)
-        store.moveGroup(groupID: secondGroup.id, before: firstGroup.id)
+        store.moveGroup(groupID: secondGroup.id, to: firstGroup.id)
+        store.moveGroup(groupID: secondGroup.id, to: firstGroup.id)
+        precondition(store.groups[1] == secondGroup, "向后拖动一格应生效")
+        store.moveGroup(groupID: secondGroup.id, to: firstGroup.id)
 
         let expectedActionIDs = [thirdAction.id, firstAction.id, secondAction.id]
         let expectedGroupIDs = [secondGroup.id, firstGroup.id, thirdGroup.id]
@@ -241,6 +357,30 @@ struct ActionStoreSmoke {
         let reloaded = ActionStore(defaults: defaults)
         precondition(reloaded.actions.map(\.id) == expectedActionIDs)
         precondition(reloaded.groups.map(\.id) == expectedGroupIDs)
+        precondition(reloaded.actions(in: .group(secondGroup.id), matching: "  Shell ") == [secondAction])
+        precondition(reloaded.actions(in: .all, matching: "第三组") == [thirdAction])
+        reloaded.setFavorite(true, for: firstAction)
+        reloaded.setEnabled(false, for: firstAction)
+        precondition(reloaded.actions(in: .disabled, matching: "").map(\.id) == [firstAction.id])
+        precondition(reloaded.actions(in: .enabled, matching: "第一项").isEmpty)
+        precondition(reloaded.actions(in: .favorites, matching: "").map(\.id) == [firstAction.id])
+        let draft = reloaded.duplicateDraft(for: reloaded.actions[1])
+        precondition(draft.id != firstAction.id && !draft.isFavorite && !draft.isEnabled)
+        precondition(draft.script == firstAction.script && draft.groupID == firstGroup.id)
+        precondition(!reloaded.assign(actionID: firstAction.id, toGroup: "missing"))
+        precondition(reloaded.assign(actionID: firstAction.id, toGroup: secondGroup.id))
+        precondition(reloaded.actions(in: .group(secondGroup.id), matching: "").count == 2)
+        precondition(reloaded.assign(actionID: firstAction.id, toGroup: nil))
+        let saved = ActionStore(defaults: defaults)
+        precondition(saved.actions.count == 3 && saved.actions(in: .group(nil), matching: "").first?.id == firstAction.id)
+        var template = TemplatePreset.markdown.makeAction()
+        template.conditions = ActionConditions(fileExtensions: ["png"])
+        saved.upsert(template)
+        precondition(saved.actions(in: .all, matching: ".MD") == [template])
+        precondition(saved.actions(in: .enabled, matching: ".png") == [template])
+        let copy = ConfiguredAction(kind: .builtIn, title: "Copy", builtInOperation: .copyPath, pathCopyFormat: .shellQuoted)
+        saved.upsert(copy)
+        precondition(saved.actions(in: .all, matching: PathCopyFormat.shellQuoted.title) == [copy])
     }
 
     private static func testPreparedExecution(in root: URL, defaults: UserDefaults) throws {
@@ -341,6 +481,25 @@ struct ActionStoreSmoke {
         precondition(defaults.stringArray(forKey: SharedPreferences.cutPathsKey)?.isEmpty == true)
     }
 
+    private static func testPartialPaste(in root: URL, defaults: UserDefaults) throws {
+        let folder = root.appendingPathComponent("paste-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("available.txt")
+        let missing = root.appendingPathComponent("missing.txt")
+        try Data("kept".utf8).write(to: source)
+        defaults.set([missing.path, source.path], forKey: SharedPreferences.cutPathsKey)
+        let paste = ConfiguredAction(kind: .builtIn, title: "粘贴", builtInOperation: .paste)
+        expectFailure(.missingCutItem("missing.txt")) {
+            try HostActionExecutor.execute(action: paste, urls: [folder], defaults: defaults)
+        }
+        precondition(FileManager.default.fileExists(atPath: folder.appendingPathComponent("available.txt").path))
+        precondition(defaults.stringArray(forKey: SharedPreferences.cutPathsKey) == [missing.path])
+        try Data().write(to: missing)
+        try HostActionExecutor.execute(action: paste, urls: [folder], defaults: defaults)
+        precondition(FileManager.default.fileExists(atPath: folder.appendingPathComponent("missing.txt").path))
+        precondition(defaults.stringArray(forKey: SharedPreferences.cutPathsKey)?.isEmpty == true)
+    }
+
     private static func testTemplatePathConfinement(in root: URL, defaults: UserDefaults) throws {
         let targetDirectory = root.appendingPathComponent("template-target", isDirectory: true)
         try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
@@ -399,6 +558,22 @@ struct ActionStoreSmoke {
             precondition(message.contains(marker), "截断输出缺少提示")
         } catch {
             preconditionFailure("大输出脚本返回了错误类型：\(error)")
+        }
+    }
+
+    private static func testTruncatedUTF8Output(in root: URL, defaults: UserDefaults) {
+        // At 65,535 bytes the collector has room for just one byte of the last character.
+        let script = ConfiguredAction(
+            kind: .shell, title: "中文错误",
+            script: "printf '错误'; /usr/bin/printf '%65529s' x; printf '中'; exit 7"
+        )
+        do {
+            try HostActionExecutor.execute(action: script, urls: [root], defaults: defaults)
+            preconditionFailure("失败脚本不应成功")
+        } catch let HostActionExecutor.ExecutionError.scriptFailed(message) {
+            precondition(message.hasPrefix("错误") && message.hasSuffix(L10n.tr("\n（输出已截断）")))
+        } catch {
+            preconditionFailure("返回了无关错误：\(error)")
         }
     }
 

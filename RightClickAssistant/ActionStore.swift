@@ -2,6 +2,30 @@ import AppKit
 import Darwin
 import Foundation
 
+enum ActionFilter: Hashable {
+    case all, enabled, favorites, disabled, group(String?)
+
+    func includes(_ action: ConfiguredAction) -> Bool {
+        switch self {
+        case .all: true
+        case .enabled: action.isEnabled
+        case .favorites: action.isFavorite
+        case .disabled: !action.isEnabled
+        case .group(let id): action.groupID == id
+        }
+    }
+
+    func title(in groups: [ActionGroup]) -> String {
+        switch self {
+        case .all: L10n.tr("全部动作")
+        case .enabled: L10n.tr("已启用")
+        case .favorites: L10n.tr("我的收藏")
+        case .disabled: L10n.tr("已停用")
+        case .group(let id): groups.first { $0.id == id }?.localizedTitle ?? L10n.tr("未分组")
+        }
+    }
+}
+
 struct ExecutionSession {
     private var activeIDs = Set<UUID>()
     private var exitsWhenIdle = false
@@ -96,47 +120,122 @@ final class ActionStore: ObservableObject {
     private var suppressedFailures: [String] = []
     private static let summarizedFailureLimit = 5
 
-    private let defaults: UserDefaults
+    private let preferences: SharedPreferences.DefaultsBox
+    private var defaults: UserDefaults { preferences.value }
+    private var loadedConfigurationData: Data?
 
     init(defaults: UserDefaults = SharedPreferences.defaults) {
-        self.defaults = defaults
+        preferences = SharedPreferences.DefaultsBox(defaults)
         let loadResult = SharedPreferences.loadConfiguration(defaults: defaults)
         configuration = loadResult.configuration
         configurationLoadIssue = loadResult.issue
         recoveredConfigurationFromLastKnownGood = loadResult.recoveredFromLastKnownGood
-        if defaults.data(forKey: SharedPreferences.configurationKey) == nil {
+        loadedConfigurationData = defaults.data(forKey: SharedPreferences.configurationKey)
+        if loadResult.issue == nil && defaults.object(forKey: SharedPreferences.configurationKey) == nil {
             save()
         }
     }
 
     var actions: [ConfiguredAction] { configuration.actions }
     var groups: [ActionGroup] { configuration.groups }
+    var isConfigurationReadOnly: Bool {
+        if case .unsupportedVersion = configurationLoadIssue { return true }
+        return false
+    }
     var runningExecutionCount: Int { executions.filter { $0.outcome == .running }.count }
 
     func keepRunning() {
         executionSession.keepRunning()
     }
 
-    func importConfiguration(_ imported: AssistantConfiguration) {
-        configuration = imported.normalized()
-        save()
-    }
-    var enabledCount: Int { actions.filter(\.isEnabled).count }
-    var favoriteCount: Int {
-        guard configuration.showsFavoritesAtTopLevel else { return 0 }
-        return min(
-            actions.filter { $0.isEnabled && $0.isFavorite }.count,
-            AssistantConfiguration.maximumTopLevelFavorites
-        )
+    // Finder can launch a second copy of the host. Apply edits to the most
+    // recently saved list, even when this window was already open.
+    func refreshConfigurationIfNeeded() {
+        defaults.synchronize()
+        let data = defaults.data(forKey: SharedPreferences.configurationKey)
+        guard data != loadedConfigurationData || data == nil || configurationLoadIssue != nil else { return }
+        let result = SharedPreferences.loadConfiguration(defaults: defaults)
+        configuration = result.configuration
+        configurationLoadIssue = result.issue
+        recoveredConfigurationFromLastKnownGood = result.recoveredFromLastKnownGood
+        loadedConfigurationData = data
     }
 
-    func upsert(_ action: ConfiguredAction) {
+    private func canEditConfiguration() -> Bool {
+        refreshConfigurationIfNeeded()
+        return !isConfigurationReadOnly
+    }
+
+    var hasCompatibleConfiguration: Bool {
+        configurationLoadIssue == nil || recoveredConfigurationFromLastKnownGood
+    }
+
+    func exportConfigurationData(original: Bool = false) throws -> Data {
+        refreshConfigurationIfNeeded()
+        if original {
+            guard isConfigurationReadOnly,
+                  let data = defaults.data(forKey: SharedPreferences.configurationRecoveryDataKey) else {
+                throw ConfigurationTransfer.TransferError.invalidConfiguration
+            }
+            return data
+        }
+        guard hasCompatibleConfiguration else { throw ConfigurationTransfer.TransferError.invalidConfiguration }
+        return try ConfigurationTransfer.encode(configuration)
+    }
+
+    @discardableResult
+    func importConfiguration(_ imported: AssistantConfiguration) -> Bool {
+        configuration = imported.normalized()
+        return save(replacingAfterConfirmation: true)
+    }
+
+    func actions(in filter: ActionFilter, matching search: String) -> [ConfiguredAction] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return actions.filter { action in
+            guard filter.includes(action) else { return false }
+            guard !query.isEmpty else { return true }
+            let groupTitle = ActionFilter.group(action.groupID).title(in: groups)
+            return action.localizedTitle.localizedStandardContains(query)
+                || action.kind.title.localizedStandardContains(query)
+                || groupTitle.localizedStandardContains(query)
+                || action.conditions.fileExtensions.contains { ".\($0)".localizedStandardContains(query) }
+                || (action.kind == .template && ".\(action.normalizedTemplateExtension)".localizedStandardContains(query))
+                || (action.builtInOperation == .copyPath && action.pathCopyFormat.title.localizedStandardContains(query))
+        }
+    }
+
+    func duplicateDraft(for action: ConfiguredAction) -> ConfiguredAction {
+        var draft = action
+        draft.id = UUID().uuidString
+        draft.title = L10n.tr("%@ 副本", action.localizedTitle)
+        draft.isFavorite = false
+        return draft
+    }
+
+    @discardableResult
+    func assign(actionID: String, toGroup groupID: String?) -> Bool {
+        guard canEditConfiguration(),
+              groupID == nil || groups.contains(where: { $0.id == groupID }),
+              let index = actions.firstIndex(where: { $0.id == actionID }),
+              actions[index].groupID != groupID else { return false }
+        configuration.actions[index].groupID = groupID
+        return save()
+    }
+
+    // An editor holds the exact record it opened. A missing original means
+    // insert only, so saving a stale draft cannot revive a deleted record.
+    @discardableResult
+    func upsert(_ action: ConfiguredAction, replacing original: ConfiguredAction? = nil) -> Bool {
+        guard canEditConfiguration(),
+              action.groupID == nil || groups.contains(where: { $0.id == action.groupID }) else { return false }
         if let index = configuration.actions.firstIndex(where: { $0.id == action.id }) {
+            guard configuration.actions[index] == original else { return false }
             configuration.actions[index] = action
         } else {
+            guard original == nil else { return false }
             configuration.actions.append(action)
         }
-        save()
+        return save()
     }
 
     func setEnabled(_ enabled: Bool, for action: ConfiguredAction) {
@@ -147,26 +246,27 @@ final class ActionStore: ObservableObject {
         update(action.id) { $0.isFavorite = favorite }
     }
 
-    func remove(_ action: ConfiguredAction) {
-        configuration.actions.removeAll { $0.id == action.id }
-        save()
+    @discardableResult
+    func remove(_ action: ConfiguredAction) -> Bool {
+        guard canEditConfiguration(), let index = actions.firstIndex(of: action) else { return false }
+        configuration.actions.remove(at: index)
+        return save()
     }
 
     func move(_ action: ConfiguredAction, by offset: Int) {
-        guard let source = configuration.actions.firstIndex(where: { $0.id == action.id }) else { return }
+        guard canEditConfiguration(), let source = configuration.actions.firstIndex(where: { $0.id == action.id }) else { return }
         let destination = source + offset
         guard configuration.actions.indices.contains(destination) else { return }
         configuration.actions.swapAt(source, destination)
         save()
     }
 
-    func move(actionID: String, before targetID: String) {
-        guard actionID != targetID,
+    func move(actionID: String, to targetID: String) {
+        guard actionID != targetID, canEditConfiguration(),
               let source = configuration.actions.firstIndex(where: { $0.id == actionID }),
               let target = configuration.actions.firstIndex(where: { $0.id == targetID }) else { return }
         let action = configuration.actions.remove(at: source)
-        let adjustedTarget = source < target ? target - 1 : target
-        configuration.actions.insert(action, at: adjustedTarget)
+        configuration.actions.insert(action, at: target)
         save()
     }
 
@@ -176,20 +276,19 @@ final class ActionStore: ObservableObject {
     }
 
     func moveGroup(_ group: ActionGroup, by offset: Int) {
-        guard let source = configuration.groups.firstIndex(where: { $0.id == group.id }) else { return }
+        guard canEditConfiguration(), let source = configuration.groups.firstIndex(where: { $0.id == group.id }) else { return }
         let destination = source + offset
         guard configuration.groups.indices.contains(destination) else { return }
         configuration.groups.swapAt(source, destination)
         save()
     }
 
-    func moveGroup(groupID: String, before targetID: String) {
-        guard groupID != targetID,
+    func moveGroup(groupID: String, to targetID: String) {
+        guard groupID != targetID, canEditConfiguration(),
               let source = configuration.groups.firstIndex(where: { $0.id == groupID }),
               let target = configuration.groups.firstIndex(where: { $0.id == targetID }) else { return }
         let group = configuration.groups.remove(at: source)
-        let adjustedTarget = source < target ? target - 1 : target
-        configuration.groups.insert(group, at: adjustedTarget)
+        configuration.groups.insert(group, at: target)
         save()
     }
 
@@ -198,28 +297,32 @@ final class ActionStore: ObservableObject {
         return configuration.groups.indices.contains(index + offset)
     }
 
-    func addGroup(title: String, symbolName: String = "folder") {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        configuration.groups.append(ActionGroup(title: trimmed, symbolName: symbolName))
-        save()
+    func saveGroup(_ group: ActionGroup, replacing original: ActionGroup?) -> Bool {
+        guard canEditConfiguration(), !group.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if let index = configuration.groups.firstIndex(where: { $0.id == group.id }) {
+            guard configuration.groups[index] == original else { return false }
+            configuration.groups[index] = group
+        } else {
+            guard original == nil else { return false }
+            configuration.groups.append(group)
+        }
+        return save()
     }
 
-    func updateGroup(_ group: ActionGroup) {
-        guard let index = configuration.groups.firstIndex(where: { $0.id == group.id }) else { return }
-        configuration.groups[index] = group
-        save()
-    }
-
-    func removeGroup(_ group: ActionGroup) {
-        configuration.groups.removeAll { $0.id == group.id }
+    @discardableResult
+    func removeGroup(_ group: ActionGroup) -> Bool {
+        guard canEditConfiguration(), let index = groups.firstIndex(of: group) else { return false }
+        configuration.groups.remove(at: index)
         for index in configuration.actions.indices where configuration.actions[index].groupID == group.id {
             configuration.actions[index].groupID = nil
         }
-        save()
+        return save()
     }
 
     func setShowsFavoritesAtTopLevel(_ enabled: Bool) {
+        guard canEditConfiguration() else { return }
         configuration.showsFavoritesAtTopLevel = enabled
         save()
     }
@@ -251,16 +354,12 @@ final class ActionStore: ObservableObject {
     }
 
     func action(fromApplicationURL url: URL, kind: ActionKind) -> ConfiguredAction {
-        let bundle = Bundle(url: url)
-        let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? url.deletingPathExtension().lastPathComponent
-        return ConfiguredAction(
+        ConfiguredAction(
             kind: kind,
-            title: kind == .terminal ? "在 \(name) 打开" : "使用 \(name) 打开",
+            title: ConfiguredAction.applicationTitle(for: url, kind: kind),
             symbolName: kind.symbolName,
             targetPath: url.path,
-            bundleIdentifier: bundle?.bundleIdentifier
+            bundleIdentifier: Bundle(url: url)?.bundleIdentifier
         )
     }
 
@@ -309,8 +408,8 @@ final class ActionStore: ObservableObject {
         }
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) {
-                    try HostActionExecutor.execute(action: prepared.action, urls: prepared.urls)
+                try await Task.detached(priority: .userInitiated) { [preferences] in
+                    try HostActionExecutor.execute(action: prepared.action, urls: prepared.urls, defaults: preferences.value)
                 }.value
             } catch {
                 recordFailure(executionID, error: error)
@@ -345,16 +444,25 @@ final class ActionStore: ObservableObject {
     }
 
     private func update(_ id: String, change: (inout ConfiguredAction) -> Void) {
-        guard let index = configuration.actions.firstIndex(where: { $0.id == id }) else { return }
+        guard canEditConfiguration(), let index = configuration.actions.firstIndex(where: { $0.id == id }) else { return }
         change(&configuration.actions[index])
         save()
     }
 
-    private func save() {
+    @discardableResult
+    private func save(replacingAfterConfirmation: Bool = false) -> Bool {
         configuration = configuration.normalized()
-        guard SharedPreferences.saveConfiguration(configuration, defaults: defaults) else { return }
+        guard SharedPreferences.saveConfiguration(
+            configuration, defaults: defaults, replacingAfterConfirmation: replacingAfterConfirmation
+        ) else {
+            loadedConfigurationData = nil
+            refreshConfigurationIfNeeded()
+            return false
+        }
+        loadedConfigurationData = defaults.data(forKey: SharedPreferences.configurationKey)
         configurationLoadIssue = nil
         recoveredConfigurationFromLastKnownGood = false
+        return true
     }
 
     private func presentFailure(_ message: String, detail: String) {
@@ -449,7 +557,7 @@ enum HostActionExecutor {
         defaults: UserDefaults = SharedPreferences.defaults,
         revealCreatedFiles: Bool = true,
         scriptTimeout: DispatchTimeInterval? = nil,
-        pasteboard: NSPasteboard = .general
+        pasteboard: NSPasteboard? = nil
     ) throws {
         let scriptTimeout = scriptTimeout ?? .seconds(action.effectiveScriptTimeout)
         switch action.kind {
@@ -492,13 +600,13 @@ enum HostActionExecutor {
         _ action: ConfiguredAction,
         urls: [URL],
         defaults: UserDefaults,
-        pasteboard: NSPasteboard
+        pasteboard: NSPasteboard?
     ) throws {
         switch action.builtInOperation {
         case .copyPath:
-            try copy(action.pathCopyFormat.text(for: urls), to: pasteboard)
+            try copy(action.pathCopyFormat.text(for: urls), to: pasteboard ?? .general)
         case .copyName:
-            try copy(urls.map(\.lastPathComponent).joined(separator: "\n"), to: pasteboard)
+            try copy(urls.map(\.lastPathComponent).joined(separator: "\n"), to: pasteboard ?? .general)
         case .cut:
             guard !urls.isEmpty else { throw ExecutionError.noSelection }
             cutClipboard.replace(paths: urls.map(\.path), defaults: defaults)
@@ -533,7 +641,11 @@ enum HostActionExecutor {
 
         for path in paths {
             let source = URL(fileURLWithPath: path)
-            guard manager.fileExists(atPath: source.path) else { continue }
+            guard manager.fileExists(atPath: source.path) else {
+                remaining.append(path)
+                if firstError == nil { firstError = ExecutionError.missingCutItem(source.lastPathComponent) }
+                continue
+            }
             if source.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
                 == destination.standardizedFileURL.resolvingSymlinksInPath() {
                 continue
@@ -557,17 +669,12 @@ enum HostActionExecutor {
         revealInFinder: Bool
     ) throws {
         let safeDirectory = try validatedDirectory(directory)
-        let ext = sanitizedFileComponent(action.normalizedTemplateExtension, fallback: "txt")
-        let language = AppLanguage.current
-        let baseName = sanitizedFileComponent(
-            action.templateFileBaseName(language: language),
-            fallback: L10n.text("未命名文稿", language: language)
-        )
+        let template = RenderedTemplate(action: action, folderName: safeDirectory.lastPathComponent)
         let manager = FileManager.default
-        let contents = Data((action.templateContent ?? "").utf8)
+        let contents = Data(template.content.utf8)
         let target: URL
         while true {
-            let candidate = availableURL(for: "\(baseName).\(ext)", in: safeDirectory, manager: manager)
+            let candidate = availableURL(for: template.fileName, in: safeDirectory, manager: manager)
             guard candidate.deletingLastPathComponent().standardizedFileURL == safeDirectory.standardizedFileURL else {
                 throw ExecutionError.invalidFileName
             }
@@ -704,11 +811,12 @@ enum HostActionExecutor {
         let output = collector.data
         let exitStatus = decodedExitStatus(status)
         guard exitStatus == 0 else {
-            var message = String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The byte limit can split a multibyte character at the end.
+            var message = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if collector.wasTruncated {
-                message = (message ?? "") + L10n.tr("\n（输出已截断）")
+                message += L10n.tr("\n（输出已截断）")
             }
-            throw ExecutionError.scriptFailed(message?.isEmpty == false ? message! : L10n.tr("退出状态 %@", String(describing: exitStatus)))
+            throw ExecutionError.scriptFailed(message.isEmpty ? L10n.tr("退出状态 %@", String(exitStatus)) : message)
         }
     }
 
@@ -918,14 +1026,6 @@ enum HostActionExecutor {
         return resolved
     }
 
-    private static func sanitizedFileComponent(_ value: String, fallback: String) -> String {
-        let forbidden = CharacterSet(charactersIn: "/:").union(.controlCharacters)
-        let parts = value.unicodeScalars.split(whereSeparator: { forbidden.contains($0) })
-        let sanitized = parts.map(String.init).joined(separator: "-")
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        return sanitized.isEmpty || sanitized == "." || sanitized == ".." ? fallback : sanitized
-    }
-
     private static func availableURL(for fileName: String, in directory: URL, manager: FileManager) -> URL {
         let original = directory.appendingPathComponent(fileName)
         guard pathIsOccupied(original, manager: manager) else { return original }
@@ -949,6 +1049,7 @@ enum HostActionExecutor {
         case missingTarget
         case noSelection
         case nothingToPaste
+        case missingCutItem(String)
         case pasteInProgress
         case emptyScript
         case scriptFailed(String)
@@ -969,6 +1070,7 @@ enum HostActionExecutor {
             case .missingTarget: L10n.tr("目标应用或目录不存在，请重新编辑此动作。")
             case .noSelection: L10n.tr("没有可处理的文件或目录。")
             case .nothingToPaste: L10n.tr("还没有剪切任何项目。")
+            case .missingCutItem(let name): L10n.tr("找不到已剪切的项目“%@”。请检查文件位置或重新连接磁盘后再试。", name)
             case .pasteInProgress: L10n.tr("上一次粘贴仍在进行，请完成后再试。")
             case .emptyScript: L10n.tr("脚本内容为空。")
             case let .scriptFailed(message): L10n.tr("脚本执行失败：%@", String(describing: message))

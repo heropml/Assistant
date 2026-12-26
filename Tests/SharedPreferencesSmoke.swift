@@ -65,6 +65,42 @@ struct SharedPreferencesSmoke {
         older.version = 2
         let upgraded = try ConfigurationTransfer.decode(JSONEncoder().encode(older))
         precondition(upgraded == older.normalized())
+        let v1 = try ConfigurationTransfer.decode(Data(#"{"version":1,"actions":[]}"#.utf8))
+        precondition(v1 == empty)
+        do {
+            _ = try ConfigurationTransfer.decode(Data(#"{"version":99,"actions":[{"kind":"futureAction"}]}"#.utf8))
+            preconditionFailure("新版配置应在解析动作前报告版本问题")
+        } catch ConfigurationTransfer.TransferError.unsupportedVersion(99) {}
+
+        let invalidActions = [
+            ConfiguredAction(kind: .application, title: "缺少应用"),
+            ConfiguredAction(kind: .terminal, title: "相对路径", targetPath: "./app"),
+            ConfiguredAction(kind: .directory, title: "目录", targetPath: ""),
+            ConfiguredAction(kind: .template, title: "文件", templateExtension: ""),
+            ConfiguredAction(kind: .template, title: "文件", templateNamePattern: "../{{date}}"),
+            ConfiguredAction(kind: .shell, title: "空脚本", script: "\n\t "),
+            ConfiguredAction(kind: .appleScript, title: "非法字符", script: "return\0"),
+            ConfiguredAction(kind: .shell, title: "数量冲突", conditions: ActionConditions(
+                minimumSelectionCount: 3, maximumSelectionCount: 2), script: "true"),
+            ConfiguredAction(kind: .shell, title: "无效目录", conditions: ActionConditions(pathPrefixes: ["relative"]), script: "true"),
+            ConfiguredAction(kind: .shell, title: "无显示位置", conditions: ActionConditions(
+                allowsFiles: false, allowsFolders: false, allowsContainer: false), script: "true")
+        ]
+        for action in invalidActions {
+            let data = try ConfigurationTransfer.encode(AssistantConfiguration(actions: [action], groups: []))
+            do {
+                _ = try ConfigurationTransfer.decode(data)
+                preconditionFailure("导入接受了无效动作 \(action.title)")
+            } catch let ConfigurationTransfer.TransferError.invalidAction(name, reason) {
+                precondition(name == action.title && reason == action.validationMessage)
+            }
+        }
+        let offline = AssistantConfiguration(actions: [
+            ConfiguredAction(kind: .directory, title: "移动硬盘", targetPath: "/Volumes/Offline/Notes"),
+            ConfiguredAction(kind: .application, title: "按标识查找", bundleIdentifier: "com.example.Editor")
+        ], groups: [])
+        let restoredOffline = try ConfigurationTransfer.decode(ConfigurationTransfer.encode(offline))
+        precondition(restoredOffline == offline, "临时离线的目录和应用不能阻止导入")
     }
 
     private static func testConfigurationCache(_ defaults: UserDefaults) throws {
@@ -305,6 +341,15 @@ struct SharedPreferencesSmoke {
         precondition(initialLoad.issue == nil)
         precondition(!initialLoad.recoveredFromLastKnownGood)
 
+        for incomplete in [#"{}"#, #"{"version":3,"groups":[]}"#, #"{"version":3,"actions":[]}"#] {
+            let data = Data(incomplete.utf8)
+            defaults.set(data, forKey: SharedPreferences.configurationKey)
+            let result = SharedPreferences.loadConfiguration(defaults: defaults)
+            precondition(result.issue == .corruptedData && result.recoveredFromLastKnownGood)
+            precondition(result.configuration == goodConfiguration, "残缺配置不能清空有效备份")
+            precondition(defaults.data(forKey: SharedPreferences.configurationKey) == data)
+        }
+
         let corruptedData = Data("not-json".utf8)
         defaults.set(corruptedData, forKey: SharedPreferences.configurationKey)
         let recoveredCorruption = SharedPreferences.loadConfiguration(defaults: defaults)
@@ -330,6 +375,18 @@ struct SharedPreferencesSmoke {
         precondition(defaults.data(forKey: SharedPreferences.configurationKey) == futureData)
         precondition(defaults.data(forKey: SharedPreferences.configurationRecoveryDataKey) == futureData)
         precondition(defaults.data(forKey: SharedPreferences.previousConfigurationRecoveryDataKey) == corruptedData)
+
+        clearConfigurationState(defaults)
+        defaults.set("not data", forKey: SharedPreferences.configurationKey)
+        let wrongType = SharedPreferences.loadConfiguration(defaults: defaults)
+        precondition(wrongType.issue == .corruptedData && wrongType.configuration.actions.isEmpty)
+        precondition(defaults.string(forKey: SharedPreferences.configurationKey) == "not data")
+        clearConfigurationState(defaults)
+        defaults.set(corruptedData, forKey: SharedPreferences.lastKnownGoodConfigurationKey)
+        let badBackup = SharedPreferences.loadConfiguration(defaults: defaults)
+        precondition(badBackup.issue == .corruptedData && badBackup.configuration.actions.isEmpty)
+        precondition(defaults.data(forKey: SharedPreferences.lastKnownGoodConfigurationKey) == corruptedData)
+        clearConfigurationState(defaults)
     }
 
     private static func testForwardCompatibleDecode() throws {
@@ -380,10 +437,13 @@ struct SharedPreferencesSmoke {
             URL(fileURLWithPath: "/tmp/a&b.txt")
         ]
         let createdAt = Date(timeIntervalSince1970: 10_000)
+        precondition(SharedPreferences.executionURL(
+            actionID: "script.test", urls: targets, isContainer: true, defaults: defaults
+        ) == nil, "空白处请求只能对应一个目录")
         let url = SharedPreferences.executionURL(
             actionID: "script.test",
             urls: targets,
-            isContainer: true,
+            isContainer: false,
             defaults: defaults,
             createdAt: createdAt
         )!
@@ -399,7 +459,7 @@ struct SharedPreferencesSmoke {
         )!
         precondition(restored.actionID == "script.test")
         precondition(restored.urls.map(\.path) == targets.map(\.path))
-        precondition(restored.isContainer)
+        precondition(!restored.isContainer)
         precondition(SharedPreferences.executionRequest(from: url, defaults: defaults, now: createdAt) == nil)
 
         let legacyURL = URL(string: "rightclickassistant://execute?action=template.text&target=/tmp")!

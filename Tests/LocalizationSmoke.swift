@@ -31,6 +31,13 @@ struct LocalizationSmoke {
         var custom = configuration.actions[0]
         custom.title = "复制我的路径"
         precondition(custom.displayTitle(language: .english) == custom.title)
+        let app = ConfiguredAction(kind: .application, title: "使用 Editor 打开", targetPath: "/Applications/Editor.app")
+        let terminal = ConfiguredAction(kind: .terminal, title: "在 Console 打开", targetPath: "/Applications/Console.app")
+        precondition(app.displayTitle(language: .english) == "Open with Editor")
+        precondition(terminal.displayTitle(language: .english) == "Open in Console")
+        var customApp = app
+        customApp.title = "使用 编辑器 打开"
+        precondition(customApp.displayTitle(language: .english) == customApp.title)
         let script = ConfiguredAction(kind: .shell, title: "复制路径", script: "echo 中文")
         precondition(script.displayTitle(language: .english) == "复制路径", "自定义脚本名称不应按内置动作翻译")
         let customGroup = ActionGroup(id: "custom", title: "文件")

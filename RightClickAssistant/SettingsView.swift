@@ -29,8 +29,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .padding()
         .frame(width: 560, height: 520)
+        .background { AssistantBackdrop(subdued: true) }
         .sheet(isPresented: $showsSetupGuide, onDismiss: { hasSeenSetupGuide = true }) { SetupGuideView() }
     }
 }

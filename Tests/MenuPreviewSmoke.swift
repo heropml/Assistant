@@ -17,9 +17,51 @@ struct MenuPreviewSmoke {
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
 
         testMenuOrdering(markdown)
+        testExamples()
+        testSelectionLimit(markdown)
         testExclusions(directory: directory, markdown: markdown, text: text, outside: outside, alias: alias)
         testVisibilityMatchesFinder(urls: [markdown, text, directory])
         print("菜单预览测试通过（收藏上限、分组顺序、隐藏原因及真实匹配规则一致性）")
+    }
+
+    private static func testExamples() {
+        let configuration = AssistantConfiguration.defaultValue
+        for example in MenuExample.allCases {
+            let preview = MenuPreviewSnapshot(configuration: configuration, context: example.context)
+            let expectedCount = switch example {
+            case .markdown, .image, .multiple: 4
+            case .folder: 6
+            case .background: 5
+            }
+            precondition(preview.menu.visibleCount == expectedCount)
+            precondition(preview.hiddenActions.allSatisfy { !$0.reasons.isEmpty })
+        }
+        let pair = ActionConditions(fileExtensions: ["JPG"], minimumSelectionCount: 2, maximumSelectionCount: 2)
+        precondition(pair.matches(context: MenuExample.multiple.context))
+        precondition(!pair.matches(context: MenuExample.image.context))
+        precondition(ActionConditions(pathPrefixes: ["/"]).matches(context: MenuExample.markdown.context))
+        let scoped = ConfiguredAction(kind: .shell, title: "Scoped", conditions: ActionConditions(pathPrefixes: ["/tmp"]))
+        let preview = MenuPreviewSnapshot(
+            configuration: AssistantConfiguration(actions: [scoped], groups: []), context: MenuExample.folder.context
+        )
+        precondition(preview.hiddenActions.first?.reasons == [.needsRealSample])
+    }
+
+    private static func testSelectionLimit(_ file: URL) {
+        let limit = SharedPreferences.maximumExecutionTargets
+        let items = Array(repeating: ActionMatchContext.Item(isDirectory: false, fileExtension: "md"), count: limit)
+        let context = ActionMatchContext(exampleItems: items, isContainer: false)
+        precondition(ActionMenu(configuration: .defaultValue, context: context).visibleCount == 4)
+        let urls = Array(repeating: file, count: limit + 1)
+        let preview = MenuPreviewSnapshot(configuration: .defaultValue, urls: urls, isContainer: false)
+        precondition(preview.menu.visibleCount == 0)
+        precondition(preview.hiddenActions.allSatisfy { $0.reasons == [.tooManyItems(limit)] })
+        let suite = "com.local.RightClickAssistant.preview-limit.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(SharedPreferences.executionURL(
+            actionID: "builtin.copyPath", urls: urls, isContainer: false, defaults: defaults
+        ) == nil)
     }
 
     private static func testMenuOrdering(_ file: URL) {
@@ -29,18 +71,18 @@ struct MenuPreviewSmoke {
         } + [ConfiguredAction(id: "ungrouped", kind: .shell, title: "Ungrouped")]
         var configuration = AssistantConfiguration(actions: actions, groups: [group])
         var preview = MenuPreviewSnapshot(configuration: configuration, urls: [file], isContainer: false)
-        precondition(preview.favorites.map(\.id) == Array(actions.prefix(6)).map(\.id))
-        precondition(preview.sections.count == 2)
-        precondition(preview.sections[0].group == group)
-        precondition(preview.sections[0].actions.map(\.id) == ["action-6", "action-7"])
-        precondition(preview.sections[1].group == nil)
-        precondition(preview.sections[1].actions.map(\.id) == ["ungrouped"])
-        precondition(preview.visibleCount == 9 && preview.hiddenActions.isEmpty)
+        precondition(preview.menu.favorites.map(\.id) == Array(actions.prefix(6)).map(\.id))
+        precondition(preview.menu.sections.count == 2)
+        precondition(preview.menu.sections[0].group == group)
+        precondition(preview.menu.sections[0].actions.map(\.id) == ["action-6", "action-7"])
+        precondition(preview.menu.sections[1].group == nil)
+        precondition(preview.menu.sections[1].actions.map(\.id) == ["ungrouped"])
+        precondition(preview.menu.visibleCount == 9 && preview.hiddenActions.isEmpty)
 
         configuration.showsFavoritesAtTopLevel = false
         preview = MenuPreviewSnapshot(configuration: configuration, urls: [file], isContainer: false)
-        precondition(preview.favorites.isEmpty)
-        precondition(preview.sections[0].actions.count == 8)
+        precondition(preview.menu.favorites.isEmpty)
+        precondition(preview.menu.sections[0].actions.count == 8)
     }
 
     private static func testExclusions(directory: URL, markdown: URL, text: URL, outside: URL, alias: URL) {
@@ -68,10 +110,10 @@ struct MenuPreviewSmoke {
         precondition(preview([]).hiddenActions[0].reasons == [.noSelection])
 
         action.conditions = ActionConditions(fileExtensions: ["md"], pathPrefixes: [directory.path])
-        precondition(preview([markdown]).visibleCount == 1, "扩展名匹配应忽略大小写")
-        precondition(preview([alias.appendingPathComponent("Readme.MD")]).visibleCount == 1, "预览需沿用真实路径解析")
+        precondition(preview([markdown]).menu.visibleCount == 1, "扩展名匹配应忽略大小写")
+        precondition(preview([alias.appendingPathComponent("Readme.MD")]).menu.visibleCount == 1, "预览需沿用真实路径解析")
         precondition(preview([outside]).hiddenActions[0].reasons == [.pathMismatch([directory.path])], "相同前缀的兄弟目录不匹配")
-        precondition(preview([directory], container: true).visibleCount == 1, "文件夹空白处忽略文件扩展名")
+        precondition(preview([directory], container: true).menu.visibleCount == 1, "文件夹空白处忽略文件扩展名")
     }
 
     private static func testVisibilityMatchesFinder(urls: [URL]) {
@@ -94,9 +136,9 @@ struct MenuPreviewSmoke {
                 let context = ActionMatchContext(urls: samples, isContainer: container)
                 let applicable = actions.filter { $0.isEnabled && $0.conditions.matches(context: context) }
                 let preview = MenuPreviewSnapshot(configuration: configuration, urls: samples, isContainer: container)
-                precondition(preview.sections.flatMap(\.actions).map(\.id) == applicable.map(\.id))
+                precondition(preview.menu.sections.flatMap(\.actions).map(\.id) == applicable.map(\.id))
                 precondition(preview.hiddenActions.allSatisfy { !$0.reasons.isEmpty })
-                precondition(preview.visibleCount + preview.hiddenActions.count == actions.count)
+                precondition(preview.menu.visibleCount + preview.hiddenActions.count == actions.count)
             }
         }
     }

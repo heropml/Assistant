@@ -21,7 +21,8 @@ struct RightClickAssistantApp: App {
                     )
                 }
         }
-        .defaultSize(width: 920, height: 700)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 960, height: 680)
         .windowResizability(.contentMinSize)
 
         Settings {

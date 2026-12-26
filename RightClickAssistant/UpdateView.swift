@@ -23,20 +23,28 @@ struct UpdateView: View {
                 Spacer()
                 if updater.isBusy {
                     Button(L10n.tr("取消")) { updater.cancel() }
+                        .assistantButton()
                 } else {
-                    Button(L10n.tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(L10n.tr("关闭")) { dismiss() }
+                        .assistantButton()
+                        .keyboardShortcut(.cancelAction)
                     if case .available = updater.state {
-                        Button(L10n.tr("下载并打开安装包")) { updater.download() }.keyboardShortcut(.defaultAction)
+                        Button(L10n.tr("下载并打开安装包")) { updater.download() }
+                            .assistantButton(prominent: true)
+                            .keyboardShortcut(.defaultAction)
                     } else if case .ready(let file) = updater.state {
                         Button(L10n.tr("重新打开安装包")) { NSWorkspace.shared.open(file) }
+                            .assistantButton(prominent: true)
                     } else {
                         Button(L10n.tr("重新检查")) { updater.check() }
+                            .assistantButton(prominent: true)
                     }
                 }
             }
         }
         .padding(24)
         .frame(width: 500)
+        .background { AssistantBackdrop(subdued: true) }
         .onAppear { updater.check() }
         .onDisappear { updater.cancel() }
     }

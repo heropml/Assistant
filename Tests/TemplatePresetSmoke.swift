@@ -3,8 +3,10 @@ import Foundation
 @main
 struct TemplatePresetSmoke {
     static func main() throws {
+        try testDynamicTemplates()
         let expectedNames: [TemplatePreset: (String, String)] = [
             .plainText: ("新建文本文件", "New Text File"),
+            .dailyNote: ("新建每日笔记", "New Daily Note"),
             .markdown: ("新建 Markdown 文件", "New Markdown File"),
             .json: ("新建 JSON 文件", "New JSON File"),
             .yaml: ("新建 YAML 文件", "New YAML File"),
@@ -30,6 +32,7 @@ struct TemplatePresetSmoke {
         }
         let expectedFileNames: [TemplatePreset: (String, String)] = [
             .plainText: ("文本文件", "Text File"),
+            .dailyNote: ("每日笔记", "Daily Note"),
             .markdown: ("Markdown 文件", "Markdown File"),
             .json: ("JSON 文件", "JSON File"),
             .yaml: ("YAML 文件", "YAML File"),
@@ -68,20 +71,48 @@ struct TemplatePresetSmoke {
             precondition(action.normalizedTemplateExtension == preset.fileExtension)
             let restored = try JSONDecoder().decode(ConfiguredAction.self, from: JSONEncoder().encode(action))
             precondition(restored == action)
-            try HostActionExecutor.execute(action: action, urls: [directory], revealCreatedFiles: false)
-            try HostActionExecutor.execute(action: action, urls: [directory], revealCreatedFiles: false)
-        }
-        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        precondition(files.count == TemplatePreset.allCases.count * 2)
-        for preset in TemplatePreset.allCases {
-            let matches = files.filter { $0.pathExtension == preset.fileExtension }
-            precondition(matches.count == 2)
-            for file in matches {
+            let folder = directory.appendingPathComponent(preset.rawValue, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try HostActionExecutor.execute(action: action, urls: [folder], revealCreatedFiles: false)
+            try HostActionExecutor.execute(action: action, urls: [folder], revealCreatedFiles: false)
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            precondition(files.count == 2)
+            for file in files {
+                precondition(file.pathExtension == preset.fileExtension)
                 let data = try Data(contentsOf: file)
-                precondition(data == Data(preset.content.utf8))
+                if preset == .dailyNote {
+                    let text = String(decoding: data, as: UTF8.self)
+                    precondition(file.lastPathComponent.contains(" - dailyNote"))
+                    precondition(text.contains(" · dailyNote") && !text.contains("{{"))
+                } else {
+                    precondition(data == Data(preset.content.utf8))
+                }
                 if preset == .json { _ = try JSONSerialization.jsonObject(with: data) }
             }
         }
         print("模板预设测试通过（中英文动作名、分组兼容、配置往返、实际创建、内容和重名保护）")
+    }
+
+    private static func testDynamicTemplates() throws {
+        var action = TemplatePreset.dailyNote.makeAction()
+        action.templateNamePattern = "{{date}} {{time}} {{folder}}"
+        action.templateContent = "{{folder}} | {{date}} | {{time}} | {{unknown}}"
+        let configuration = AssistantConfiguration(actions: [action], groups: [])
+        let backup = try ConfigurationTransfer.decode(ConfigurationTransfer.encode(configuration))
+        precondition(backup == configuration)
+        let preview = RenderedTemplate(
+            action: action, folderName: "设计:{{time}}", date: Date(timeIntervalSince1970: 57_723),
+            timeZone: TimeZone(secondsFromGMT: 28_800)!
+        )
+        precondition(preview.fileName == "1970-01-02 00-02-03 设计-{{time}}.md")
+        precondition(preview.content == "设计:{{time}} | 1970-01-02 | 00-02-03 | {{unknown}}")
+        action.templateNamePattern = "../{{folder}}/outside"
+        let sanitized = RenderedTemplate(action: action, folderName: "../folder")
+        precondition(!sanitized.fileName.contains("/") && !sanitized.fileName.hasPrefix("."))
+        let legacy = try JSONDecoder().decode(ConfiguredAction.self, from: Data(
+            #"{"kind":"template","title":"{{date}}","templateContent":"{{date}} {{time}} {{folder}}"}"#.utf8
+        ))
+        let literal = RenderedTemplate(action: legacy, folderName: "test")
+        precondition(literal.fileName == "{{date}}.txt" && literal.content == legacy.templateContent)
     }
 }

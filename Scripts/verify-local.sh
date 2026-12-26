@@ -6,8 +6,10 @@ PROJECT_DIR="${0:A:h:h}"
 APP="${PROJECT_DIR}/dist/RightClickAssistant.app"
 EXTENSION="${APP}/Contents/PlugIns/RightClickFinderExtension.appex"
 ZIP="${PROJECT_DIR}/dist/RightClickAssistant-macOS.zip"
-UNPACK_DIR="/tmp/RightClickAssistantVerify"
-ENTITLEMENTS_FILE="/tmp/RightClickAssistantExtensionEntitlements.plist"
+VERIFY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/RightClickAssistantVerify.XXXXXX")"
+trap '/bin/rm -rf "${VERIFY_DIR}"' EXIT
+UNPACK_DIR="${VERIFY_DIR}/unpacked"
+ENTITLEMENTS_FILE="${VERIFY_DIR}/entitlements.plist"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister"
 
 "${PROJECT_DIR}/Scripts/build-local.sh"
@@ -17,7 +19,7 @@ xcodebuild \
   -scheme RightClickAssistant \
   -configuration Debug \
   -destination "generic/platform=macOS" \
-  -derivedDataPath /tmp/RightClickAssistantDebugDerivedData \
+  -derivedDataPath "${VERIFY_DIR}/DebugDerivedData" \
   ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_IDENTITY=- \
@@ -27,7 +29,7 @@ xcodebuild \
   build
 
 if [[ -x "${LSREGISTER}" ]]; then
-  "${LSREGISTER}" -u "/tmp/RightClickAssistantDebugDerivedData/Build/Products/Debug/RightClickAssistant.app" >/dev/null 2>&1 || :
+  "${LSREGISTER}" -u "${VERIFY_DIR}/DebugDerivedData/Build/Products/Debug/RightClickAssistant.app" >/dev/null 2>&1 || :
 fi
 
 "${PROJECT_DIR}/Scripts/test-core.sh"
@@ -43,12 +45,11 @@ EXTENSION_SIGNATURE_INFO="$(/usr/bin/codesign -d --verbose=4 "${EXTENSION}" 2>&1
 [[ "${EXTENSION_SIGNATURE_INFO}" == *"Signature=adhoc"* && "${EXTENSION_SIGNATURE_INFO}" == *"TeamIdentifier=not set"* ]]
 [[ "${EXTENSION_SIGNATURE_INFO}" == *"runtime"* ]]
 
-SANDBOX_ENABLED="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "${ENTITLEMENTS_FILE}")"
-SHARED_DOMAIN="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.temporary-exception.shared-preference.read-write:0' "${ENTITLEMENTS_FILE}")"
-[[ "${SANDBOX_ENABLED}" == "true" ]]
-[[ "${SHARED_DOMAIN}" == "com.local.RightClickAssistant.shared" ]]
-! /usr/libexec/PlistBuddy -c 'Print :com.apple.security.temporary-exception.shared-preference.read-write:1' "${ENTITLEMENTS_FILE}" >/dev/null 2>&1
-! /usr/libexec/PlistBuddy -c 'Print :com.apple.security.temporary-exception.shared-preference.read-only' "${ENTITLEMENTS_FILE}" >/dev/null 2>&1
+/usr/bin/plutil -convert json -o - "${ENTITLEMENTS_FILE}" | /usr/bin/jq -e '
+  .["com.apple.security.app-sandbox"] == true
+  and .["com.apple.security.temporary-exception.shared-preference.read-write"] == ["com.local.RightClickAssistant.shared"]
+  and (has("com.apple.security.temporary-exception.shared-preference.read-only") | not)
+' >/dev/null
 
 ARCHITECTURES="$(/usr/bin/lipo -archs "${APP}/Contents/MacOS/RightClickAssistant")"
 [[ "${ARCHITECTURES}" == arm64 ]]
@@ -85,12 +86,11 @@ for RESERVED_SYMBOL_NAME in \
   "point.topleft.down.to.point.bottomright.curvepath" \
   "doc.badge.plus" \
   "apple.terminal"; do
-  ! print -r -- "${EXTENSION_ASSET_INFO}" \
+  print -r -- "${EXTENSION_ASSET_INFO}" \
     | /usr/bin/jq -e --arg name "${RESERVED_SYMBOL_NAME}" \
-      'any(.[]; .Name == $name)' >/dev/null
+      'all(.[]; .Name != $name)' >/dev/null
 done
 
-/bin/rm -rf "${UNPACK_DIR}"
 mkdir -p "${UNPACK_DIR}"
 /usr/bin/ditto -x -k "${ZIP}" "${UNPACK_DIR}"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "${UNPACK_DIR}/RightClickAssistant.app"

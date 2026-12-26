@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CryptoKit
+import Darwin
 import Foundation
 
 struct AppVersion: Comparable, Sendable {
@@ -14,15 +15,25 @@ struct AppVersion: Comparable, Sendable {
     init?(_ value: String) {
         var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("v") { text.removeFirst() }
-        let core = text.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false)[0]
+        func identifiers(_ field: Substring) -> [String]? {
+            let parts = field.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.allSatisfy({ part in
+                !part.isEmpty && part.utf8.allSatisfy {
+                    (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
+                }
+            }) else { return nil }
+            return parts.map(String.init)
+        }
+        let build = text.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false)
+        guard build.count == 1 || identifiers(build[1]) != nil else { return nil }
+        let core = build[0]
         let parts = core.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         let numbers = parts[0].split(separator: ".", omittingEmptySubsequences: false)
         guard !numbers.isEmpty, numbers.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) && Int($0) != nil }) else { return nil }
         var components = numbers.map { Int($0)! }
         while components.count < 3 { components.append(0) }
         while components.count > 3 && components.last == 0 { components.removeLast() }
-        let prerelease = parts.count == 2 ? parts[1].split(separator: ".", omittingEmptySubsequences: false).map(String.init) : []
-        guard prerelease.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 } }) else { return nil }
+        guard let prerelease = parts.count == 2 ? identifiers(parts[1]) : [] else { return nil }
         self.components = components
         self.prerelease = prerelease
     }
@@ -33,12 +44,21 @@ struct AppVersion: Comparable, Sendable {
             return !lhs.prerelease.isEmpty && rhs.prerelease.isEmpty
         }
         for (left, right) in zip(lhs.prerelease, rhs.prerelease) where left != right {
-            if let a = Int(left), let b = Int(right) { return a < b }
-            if Int(left) != nil { return true }
-            if Int(right) != nil { return false }
-            return left.compare(right, options: [.numeric, .caseInsensitive]) == .orderedAscending
+            let leftNumeric = left.allSatisfy(\.isNumber)
+            let rightNumeric = right.allSatisfy(\.isNumber)
+            if leftNumeric != rightNumeric { return leftNumeric }
+            let order = left.compare(right, options: [.numeric, .caseInsensitive])
+            // Distinct labels such as rc01 and rc1 must still have a total order.
+            return order == .orderedSame ? left < right : order == .orderedAscending
         }
         return lhs.prerelease.count < rhs.prerelease.count
+    }
+}
+
+private extension URL {
+    var isValidUpdateURL: Bool {
+        scheme?.lowercased() == "https" && host?.isEmpty == false &&
+            user == nil && password == nil && (1...65_535).contains(port ?? 443)
     }
 }
 
@@ -66,8 +86,7 @@ struct UpdateManifest: Decodable, Sendable {
         var seen = Set<URL>()
         urls = candidates.compactMap { raw in
             guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  url.scheme?.lowercased() == "https", url.host != nil,
-                  url.user == nil, url.password == nil, url.pathExtension.lowercased() == "dmg",
+                  url.isValidUpdateURL, url.pathExtension.lowercased() == "dmg",
                   seen.insert(url).inserted else { return nil }
             return url
         }.sorted { Self.isGitHub($0) && !Self.isGitHub($1) }
@@ -125,7 +144,7 @@ private final class UpdateDownloadDelegate: NSObject, URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(request.url?.scheme?.lowercased() == "https" ? request : nil)
+        completionHandler(request.url?.isValidUpdateURL == true ? request : nil)
     }
 }
 
@@ -139,10 +158,11 @@ enum UpdateClient {
         guard let http = response as? HTTPURLResponse else { throw UpdateError.invalidManifest }
         if http.statusCode == 404 { throw UpdateError.unavailable }
         guard (200..<300).contains(http.statusCode) else { throw UpdateError.http(http.statusCode) }
-        guard http.url?.scheme?.lowercased() == "https" else { throw UpdateError.invalidManifest }
+        guard http.url?.isValidUpdateURL == true else { throw UpdateError.invalidManifest }
     }
 
     static func check(session: URLSession = .shared, url: URL = manifestURL) async throws -> UpdateManifest {
+        guard url.isValidUpdateURL else { throw UpdateError.invalidManifest }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("RightClickAssistant/\(AppVersion.current)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
@@ -168,6 +188,7 @@ enum UpdateClient {
     }
 
     static let downloadDirectoryPrefix = "RightClickAssistantUpdate-"
+    private static let installerName = "RightClickAssistant.dmg"
 
     /// Removes installer folders left by earlier downloads. Called only when a
     /// new download starts (off the main actor), never on a plain check, so an
@@ -181,8 +202,22 @@ enum UpdateClient {
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) else { return }
+        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
         for entry in entries where entry.lastPathComponent.hasPrefix(downloadDirectoryPrefix) {
-            try? manager.removeItem(at: entry)
+            let suffix = entry.lastPathComponent.dropFirst(downloadDirectoryPrefix.count)
+            guard UUID(uuidString: String(suffix)) != nil,
+                  let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                  values.isDirectory == true, values.isSymbolicLink == false,
+                  let modified = values.contentModificationDate, modified < cutoff,
+                  let contents = try? manager.contentsOfDirectory(atPath: entry.path),
+                  contents.isEmpty || contents == [installerName] else { continue }
+            // Never recursively delete a folder, even if its contents change after inspection.
+            if !contents.isEmpty {
+                let installer = entry.appendingPathComponent(installerName)
+                guard (try? installer.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                      unlink(installer.path) == 0 else { continue }
+            }
+            _ = rmdir(entry.path)
         }
     }
 
@@ -210,7 +245,7 @@ enum UpdateClient {
                 let directory = FileManager.default.temporaryDirectory
                     .appendingPathComponent(downloadDirectoryPrefix + UUID().uuidString)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let destination = directory.appendingPathComponent("RightClickAssistant.dmg")
+                let destination = directory.appendingPathComponent(installerName)
                 do { try FileManager.default.moveItem(at: temporary, to: destination) }
                 catch { try? FileManager.default.removeItem(at: directory); throw error }
                 return destination
