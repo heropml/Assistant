@@ -1,10 +1,10 @@
 {
-  "version": "1.1.3",
+  "version": "1.2.0",
   "url_mac": [
-    "https://github.com/heropml/Assistant/releases/download/v1.1.3/RightClickAssistant_v1.1.3_arm64.dmg"
+    "https://github.com/heropml/Assistant/releases/download/v1.2.0/RightClickAssistant_v1.2.0_arm64.dmg"
   ],
   "arch_mac": "arm64",
-  "sha256_mac": "82db170f9a748a0a3cefb762fe3716cd59d3b131b459f03be5d5b2423f84aeac",
-  "size_mac": 2413370,
-  "notes": "脚本动作支持自定义超时；英文界面模板使用英文文件名；多个失败合并提示并列出原因；修复更新安装包清理与编辑窗口高度。"
+  "sha256_mac": "4ffae8a8022f7ada20cb735048b25993720f60c84cb6c02eed92abd0b8d175a6",
+  "size_mac": 2254848,
+  "notes": "macOS 26 新增原生液态玻璃界面。用 ⌘F 搜索动作，按 ⌘P 预览五种右键场景。新增每日笔记和动态文件模板，修复拖拽排序、多窗口编辑冲突和剪切粘贴重试问题。"
 }
