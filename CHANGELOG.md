@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
 ### 新增
 
 - 主窗口采用悬浮侧栏、搜索框和底部工具栏。macOS 26 及以上使用原生 Liquid Glass，旧版系统使用磨砂材质。菜单预览和编辑器同步适配浅色、深色与辅助功能设置。
@@ -93,7 +95,8 @@
 - 配置、执行器、更新及中英文回归测试。
 - 主应用与 Finder 扩展的 Swift 6 严格并发类型检查。
 
-[Unreleased]: https://github.com/heropml/Assistant/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/heropml/Assistant/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/heropml/Assistant/releases/tag/v1.2.0
 [1.0.0]: https://github.com/heropml/Assistant/commit/4be3c0c
 
 [1.1.3]: https://github.com/heropml/Assistant/releases/tag/v1.1.3
