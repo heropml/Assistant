@@ -1,10 +1,10 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.0",
   "url_mac": [
-    "https://github.com/heropml/Assistant/releases/download/v1.2.1/RightClickAssistant_v1.2.1_arm64.dmg"
+    "https://github.com/heropml/Assistant/releases/download/v1.3.0/RightClickAssistant_v1.3.0_arm64.dmg"
   ],
   "arch_mac": "arm64",
-  "sha256_mac": "442c3d5a246f452fd1f1bb3c72c557f94e19717fccde06e6a9beefdc01da1662",
-  "size_mac": 2256384,
-  "notes": "修复在 Finder 选择“在终端打开”等动作时助手主窗口跟着弹出的问题。连续执行右键动作时，后台进程会等待任务完成。"
+  "sha256_mac": "3cf3add9a1a9b81c0003249a560e6484e9923660329e2dd67fb43a1cc2fb7241",
+  "size_mac": 2841600,
+  "notes": "新增默认「月白」外观，可随时切换至「极光」。侧栏、菜单栏、运行中的 Dock 和 Finder 右键图标自动跟随，菜单预览与 Finder 共用图标。"
 }
