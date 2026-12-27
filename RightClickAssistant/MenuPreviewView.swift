@@ -23,16 +23,16 @@ struct MenuPreviewView: View {
 
     var body: some View {
         let preview = snapshot
-        let artwork = MenuArtwork(skin: skin)
+        let artwork = MenuArtwork(skin: skin, bundle: .finderArtwork)
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 Image(systemName: "menubar.rectangle")
                     .font(.title2.weight(.medium))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
-                    .background(.blue.gradient, in: RoundedRectangle(cornerRadius: 12))
+                    .background(skin.buttonTint.gradient, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(L10n.tr("菜单预览")).font(.title2.bold())
+                    Text(L10n.tr("菜单预览")).font(skin.heading(size: 17))
                     Text(L10n.tr("切换示例或拖入文件，查看菜单和隐藏原因。预览不会执行动作。"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -117,10 +117,10 @@ struct MenuPreviewView: View {
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+            .background(isDropTargeted ? skin.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
             .overlay {
                 RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    .strokeBorder(isDropTargeted ? skin.accent : Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                     .allowsHitTesting(false)
             }
             .dropDestination(for: URL.self) { urls, _ in
@@ -142,11 +142,11 @@ struct MenuPreviewView: View {
         } else if #available(macOS 26, *) {
             label
                 .foregroundStyle(.white)
-                .glassEffect(.regular.tint(.blue).interactive(), in: Capsule())
+                .glassEffect(.regular.tint(skin.buttonTint).interactive(), in: Capsule())
                 .glassEffectID("sample", in: sampleSelection)
         } else {
             label.foregroundStyle(.white).background {
-                Capsule().fill(.blue)
+                Capsule().fill(skin.buttonTint)
                     .matchedGeometryEffect(id: "sample", in: sampleSelection)
             }
         }

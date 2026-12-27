@@ -1,8 +1,52 @@
 import SwiftUI
 
+enum AssistantColorMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let preferenceKey = "assistantColorMode"
+    var id: String { rawValue }
+
+    static func read(from defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .system
+    }
+
+    var title: String {
+        switch self {
+        case .system: L10n.tr("跟随系统")
+        case .light: L10n.tr("始终浅色")
+        case .dark: L10n.tr("始终深色")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max.fill"
+        case .dark: "moon.fill"
+        }
+    }
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 @MainActor
 final class SkinStore: ObservableObject {
     static let shared = SkinStore()
+
+    @Published var colorMode = AssistantColorMode.read() {
+        didSet {
+            guard colorMode != oldValue else { return }
+            // Only the host overrides its appearance. nil restores live system changes.
+            UserDefaults.standard.set(colorMode.rawValue, forKey: AssistantColorMode.preferenceKey)
+            NSApp.appearance = colorMode.appearance
+        }
+    }
 
     @Published var selection: AssistantSkin {
         didSet {
@@ -27,8 +71,40 @@ final class SkinStore: ObservableObject {
     }
 
     func updateDockIcon() {
-        NSApp.applicationIconImage = selection == .aurora ? NSImage(named: "AuroraIcon") : nil
+        NSApp.applicationIconImage = selection == .moonlight ? nil : NSImage(named: NSImage.Name(selection.iconName))
     }
+}
+
+struct AppearanceMenuItems: View {
+    @ObservedObject var appearance: SkinStore
+
+    var body: some View {
+        Picker(L10n.tr("外观"), selection: $appearance.selection) {
+            ForEach(AssistantSkin.allCases) { choice in
+                Text(choice.title).tag(choice)
+            }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        Picker(L10n.tr("明暗模式"), selection: $appearance.colorMode) {
+            ForEach(AssistantColorMode.allCases) { mode in
+                Label(mode.title, systemImage: mode.symbol).tag(mode)
+            }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+extension Bundle {
+    // Compiling a catalog alongside AppIcon can quantize its colors differently.
+    // Load the exact menu resources Finder uses, falling back for standalone previews.
+    static let finderArtwork: Bundle = {
+        guard let url = Bundle.main.builtInPlugInsURL?.appendingPathComponent("RightClickFinderExtension.appex"),
+              let bundle = Bundle(url: url), bundle.url(forResource: "Assets", withExtension: "car") != nil else {
+            return .main
+        }
+        return bundle
+    }()
 }
 
 struct AssistantIcon: View {
@@ -36,12 +112,56 @@ struct AssistantIcon: View {
     let size: CGFloat
 
     var body: some View {
-        let name = skin == .moonlight ? "AppIcon" : "AuroraIcon"
-        Image(nsImage: Bundle.main.image(forResource: NSImage.Name(name)) ?? NSApp.applicationIconImage)
+        Image(nsImage: Bundle.main.image(forResource: NSImage.Name(skin.iconName)) ?? NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
+    }
+}
+
+extension Color {
+    init(rgb: UInt32) {
+        self.init(nsColor: NSColor(rgb: rgb))
+    }
+}
+
+extension AssistantSkin {
+    /// Adapt labels and outlines to light and dark materials.
+    var accent: Color {
+        switch self {
+        case .moonlight: .accentColor
+        case .aurora: .indigo
+        case .pine, .sunset: Color(nsColor: symbolPalette.first ?? .controlAccentColor)
+        }
+    }
+
+    /// Controls with white content need a deeper shade even in dark mode.
+    var buttonTint: Color {
+        switch self {
+        case .moonlight: .accentColor
+        case .aurora: Color(rgb: 0x2859DD)
+        case .pine: Color(rgb: 0x087463)
+        case .sunset: Color(rgb: 0xBB3D47)
+        }
+    }
+
+    func heading(size: CGFloat) -> Font {
+        switch self {
+        case .moonlight: .system(size: size, weight: .semibold)
+        case .aurora: .system(size: size, weight: .bold, design: .rounded)
+        case .pine: .system(size: size, weight: .semibold, design: .rounded)
+        case .sunset: .system(size: size, weight: .bold, design: .serif)
+        }
+    }
+
+    func panelFill(dark: Bool) -> Color {
+        switch self {
+        case .moonlight: (dark ? Color(white: 0.16) : .white).opacity(0.82)
+        case .aurora: (dark ? Color(rgb: 0x171C29) : .white).opacity(dark ? 0.43 : 0.52)
+        case .pine: Color(rgb: dark ? 0x122E2B : 0xFAFFFC).opacity(0.77)
+        case .sunset: Color(rgb: dark ? 0x351D2A : 0xFFF9F3).opacity(0.78)
+        }
     }
 }
 
@@ -62,60 +182,71 @@ struct AssistantBackdrop: View {
         let dark = scheme == .dark
         ZStack {
             Color(nsColor: .windowBackgroundColor)
-            if !reduceTransparency && skin == .moonlight {
-                MoonlightBackdrop(dark: dark)
-                    .blur(radius: subdued ? 16 : 0)
-                    .opacity(subdued ? 0.36 : 1)
-            } else if !reduceTransparency {
-                Canvas { context, size in
-                    let w = size.width, h = size.height
-                    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * y) }
-                    let bounds = Path(CGRect(origin: .zero, size: size))
-                    let sky = dark
-                        ? [Color(red: 0.06, green: 0.28, blue: 0.43), Color(red: 0.08, green: 0.12, blue: 0.22),
-                           Color(red: 0.16, green: 0.12, blue: 0.29)]
-                        : [Color(red: 0.57, green: 0.86, blue: 1), Color(red: 0.88, green: 0.94, blue: 1),
-                           Color(red: 0.86, green: 0.83, blue: 1)]
-                    context.fill(bounds, with: .linearGradient(
-                        Gradient(colors: sky), startPoint: p(0, 0), endPoint: p(0.9, 0.85)
-                    ))
-
-                    func fold(_ start: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ end: CGPoint,
-                              colors: [Color], from: CGPoint, to: CGPoint) {
-                        var edge = Path()
-                        edge.move(to: start)
-                        edge.addCurve(to: end, control1: c1, control2: c2)
-                        var sheet = edge
-                        sheet.addLine(to: p(1, 1))
-                        sheet.addLine(to: p(0, 1))
-                        sheet.closeSubpath()
-                        context.fill(sheet, with: .linearGradient(Gradient(colors: colors), startPoint: from, endPoint: to))
-                        context.stroke(edge, with: .linearGradient(
-                            Gradient(colors: [.white.opacity(0.52), .white.opacity(0.05), .white.opacity(0.18)]),
-                            startPoint: start, endPoint: end
-                        ), lineWidth: 1)
+            if !reduceTransparency {
+                Group {
+                    switch skin {
+                    case .moonlight: MoonlightBackdrop(dark: dark)
+                    case .aurora: AuroraBackdrop(dark: dark)
+                    case .pine: LandscapeBackdrop(scene: .pine, dark: dark)
+                    case .sunset: LandscapeBackdrop(scene: .sunset, dark: dark)
                     }
-                    let light = Color.white.opacity(dark ? 0.10 : 0.55)
-                    let lagoon = Color(red: 0.02, green: 0.77, blue: 0.94)
-                    let blue = Color(red: 0.05, green: 0.35, blue: 0.96)
-                    let violet = Color(red: 0.47, green: 0.32, blue: 0.96)
-                    fold(p(0, 0.47), p(0.32, 0.65), p(0.55, 0.05), p(1, -0.1),
-                         colors: [light, .clear, violet.opacity(0.32)], from: p(0.45, 0.14), to: p(0.68, 0.7))
-                    fold(p(0, 0.25), p(0.17, 0.91), p(0.47, 1.06), p(1, 0.32),
-                         colors: [lagoon.opacity(0.72), blue.opacity(0.48), .clear], from: p(0.04, 0.46), to: p(0.35, 0.34))
-                    fold(p(0, 0.83), p(0.3, 0.79), p(0.52, 0.23), p(1, 0.19),
-                         colors: [light, .clear, violet.opacity(0.42)], from: p(0.52, 0.24), to: p(0.78, 0.97))
-                    fold(p(0, 0.60), p(0.27, 1.24), p(0.72, 1.05), p(1, 0.51),
-                         colors: [blue.opacity(0.68), violet.opacity(0.55), light], from: p(0.05, 0.83), to: p(1, 0.89))
                 }
-                .blur(radius: subdued ? 24 : 0)
-                .opacity(subdued ? 0.34 : 1)
+                .blur(radius: subdued ? 16 : 0)
+                .opacity(subdued ? 0.36 : 1)
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: skin)
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+private struct AuroraBackdrop: View {
+    let dark: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * y) }
+            let bounds = Path(CGRect(origin: .zero, size: size))
+            let sky = dark
+                ? [Color(red: 0.06, green: 0.28, blue: 0.43), Color(red: 0.08, green: 0.12, blue: 0.22),
+                   Color(red: 0.16, green: 0.12, blue: 0.29)]
+                : [Color(red: 0.57, green: 0.86, blue: 1), Color(red: 0.88, green: 0.94, blue: 1),
+                   Color(red: 0.86, green: 0.83, blue: 1)]
+            context.fill(bounds, with: .linearGradient(
+                Gradient(colors: sky), startPoint: p(0, 0), endPoint: p(0.9, 0.85)
+            ))
+
+            func fold(_ start: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ end: CGPoint,
+                      colors: [Color], from: CGPoint, to: CGPoint) {
+                var edge = Path()
+                edge.move(to: start)
+                edge.addCurve(to: end, control1: c1, control2: c2)
+                var sheet = edge
+                sheet.addLine(to: p(1, 1))
+                sheet.addLine(to: p(0, 1))
+                sheet.closeSubpath()
+                context.fill(sheet, with: .linearGradient(Gradient(colors: colors), startPoint: from, endPoint: to))
+                context.stroke(edge, with: .linearGradient(
+                    Gradient(colors: [.white.opacity(0.52), .white.opacity(0.05), .white.opacity(0.18)]),
+                    startPoint: start, endPoint: end
+                ), lineWidth: 1)
+            }
+            let light = Color.white.opacity(dark ? 0.10 : 0.55)
+            let lagoon = Color(red: 0.02, green: 0.77, blue: 0.94)
+            let blue = Color(red: 0.05, green: 0.35, blue: 0.96)
+            let violet = Color(red: 0.47, green: 0.32, blue: 0.96)
+            fold(p(0, 0.47), p(0.32, 0.65), p(0.55, 0.05), p(1, -0.1),
+                 colors: [light, .clear, violet.opacity(0.32)], from: p(0.45, 0.14), to: p(0.68, 0.7))
+            fold(p(0, 0.25), p(0.17, 0.91), p(0.47, 1.06), p(1, 0.32),
+                 colors: [lagoon.opacity(0.72), blue.opacity(0.48), .clear], from: p(0.04, 0.46), to: p(0.35, 0.34))
+            fold(p(0, 0.83), p(0.3, 0.79), p(0.52, 0.23), p(1, 0.19),
+                 colors: [light, .clear, violet.opacity(0.42)], from: p(0.52, 0.24), to: p(0.78, 0.97))
+            fold(p(0, 0.60), p(0.27, 1.24), p(0.72, 1.05), p(1, 0.51),
+                 colors: [blue.opacity(0.68), violet.opacity(0.55), light], from: p(0.05, 0.83), to: p(1, 0.89))
+        }
     }
 }
 
@@ -154,6 +285,11 @@ private struct MoonlightBackdrop: View {
 }
 
 extension View {
+    func assistantTheme(_ skin: AssistantSkin) -> some View {
+        environment(\.assistantSkin, skin)
+            .tint(skin.accent)
+    }
+
     @ViewBuilder
     func assistantGlassGroup(spacing: CGFloat = 6) -> some View {
         if #available(macOS 26, *) {
@@ -176,23 +312,31 @@ extension View {
         }
     }
 
-    @ViewBuilder
     func assistantButton(prominent: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            if prominent {
-                buttonStyle(.glassProminent)
-            } else {
-                buttonStyle(.glass)
-            }
-        } else if prominent {
-            buttonStyle(.borderedProminent)
-        } else {
-            buttonStyle(.bordered)
-        }
+        modifier(AssistantButton(prominent: prominent))
     }
 
     func assistantPanel(radius: CGFloat = 20) -> some View {
         modifier(AssistantPanel(radius: radius))
+    }
+}
+
+private struct AssistantButton: ViewModifier {
+    @Environment(\.assistantSkin) private var skin
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            if prominent {
+                content.buttonStyle(.glassProminent).tint(skin.buttonTint)
+            } else {
+                content.buttonStyle(.glass).tint(nil as Color?)
+            }
+        } else if prominent {
+            content.buttonStyle(.borderedProminent).tint(skin.buttonTint)
+        } else {
+            content.buttonStyle(.bordered).tint(nil as Color?)
+        }
     }
 }
 
@@ -207,11 +351,9 @@ private struct AssistantPanel: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let dark = scheme == .dark
         let moonlight = skin == .moonlight
-        let fill = dark ? (moonlight ? Color(white: 0.16) : Color(red: 0.09, green: 0.11, blue: 0.16)) : Color.white
-        let opacity = moonlight ? 0.82 : (dark ? 0.43 : 0.52)
         content
             .background {
-                shape.fill(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : fill.opacity(opacity))
+                shape.fill(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : skin.panelFill(dark: dark))
                     .background(.ultraThinMaterial, in: shape)
                     .shadow(color: .black.opacity(dark ? 0.13 : 0.06), radius: moonlight ? 6 : 14, y: moonlight ? 2 : 5)
             }

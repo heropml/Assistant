@@ -3,6 +3,7 @@ import FinderSync
 import SwiftUI
 
 struct SetupGuideView: View {
+    @Environment(\.assistantSkin) private var skin
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var language = LanguageStore.shared
     @State private var showsOpenError = false
@@ -13,7 +14,7 @@ struct SetupGuideView: View {
                 AssistantIcon(size: 54)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(L10n.tr("开始使用右键助手"))
-                        .font(.title2.bold())
+                        .font(skin.heading(size: 17))
                     Text(L10n.tr("启用 Finder 扩展后，在文件、文件夹或空白处右键使用动作。"))
                         .foregroundStyle(.secondary)
                 }

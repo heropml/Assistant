@@ -44,6 +44,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.appearance = SkinStore.shared.colorMode.appearance
         // SwiftUI creates a WindowGroup scene before delivering URLs, even
         // when Finder requests a background launch. Intercept the URL first.
         NSAppleEventManager.shared().setEventHandler(
@@ -93,8 +94,8 @@ private struct AssistantMenuBarLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Label(L10n.tr("右键助手"), image: appearance.selection.menuMark)
-                .labelStyle(.iconOnly)
+            Image(appearance.selection.menuMark, bundle: .finderArtwork)
+                .accessibilityLabel(L10n.tr("右键助手"))
             if store.runningExecutionCount > 0 {
                 Text("\(store.runningExecutionCount)")
             }
@@ -104,6 +105,7 @@ private struct AssistantMenuBarLabel: View {
 
 private struct AssistantMenuBarContent: View {
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var appearance = SkinStore.shared
     @EnvironmentObject private var store: ActionStore
     @Environment(\.openWindow) private var openWindow
 
@@ -121,6 +123,10 @@ private struct AssistantMenuBarContent: View {
             Label(L10n.tr("打开右键助手"), systemImage: "macwindow")
         }
         .keyboardShortcut("o")
+
+        Menu(L10n.tr("外观"), systemImage: appearance.colorMode.symbol) {
+            AppearanceMenuItems(appearance: appearance)
+        }
 
         SettingsLink {
             Label(L10n.tr("扩展设置…"), systemImage: "gearshape")

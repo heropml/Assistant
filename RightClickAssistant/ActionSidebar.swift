@@ -7,62 +7,47 @@ struct ActionSidebar: View {
     @Environment(\.colorScheme) private var scheme
     @Namespace private var selection
     @Binding var filter: ActionFilter
-    @Binding var skin: AssistantSkin
+    @ObservedObject var appearance: SkinStore
+    private var skin: AssistantSkin { appearance.selection }
     let onAddGroup: () -> Void
     let onEditGroup: (ActionGroup) -> Void
     let onDeleteGroup: (ActionGroup) -> Void
     let onPreview: () -> Void
     @State private var dropTarget: ActionFilter?
 
-    private var moonlight: Bool { skin == .moonlight }
-
     var body: some View {
         let counts = Dictionary(grouping: store.actions, by: \.groupID).mapValues(\.count)
         let enabled = store.actions.filter(\.isEnabled).count
-        VStack(spacing: 12) {
-            navigation(counts: counts, enabled: enabled)
-                .assistantGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-
-            if !moonlight {
-                Button(action: onPreview) {
-                    previewLabel.assistantGlass(in: Capsule(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("p")
-            }
-        }
-        .frame(width: 222)
-        .padding(.top, 22)
+        navigation(counts: counts, enabled: enabled)
+            .assistantGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(width: 222)
+            .padding(.top, 22)
     }
 
     private var previewLabel: some View {
         HStack(spacing: 9) {
             Image(systemName: "menubar.rectangle")
                 .font(.system(size: 17, weight: .medium))
-            Text(L10n.tr("菜单预览")).font(.body.weight(moonlight ? .medium : .semibold))
+            Text(L10n.tr("菜单预览")).font(.body.weight(.medium))
             Spacer(minLength: 0)
             Text("⌘P")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, moonlight ? 22 : 19)
-        .frame(height: moonlight ? 36 : 48)
+        .padding(.horizontal, 22)
+        .frame(height: 36)
         .contentShape(Capsule())
     }
 
     private var appearanceMenu: some View {
         Menu {
-            Picker(L10n.tr("外观"), selection: $skin) {
-                ForEach(AssistantSkin.allCases) { choice in
-                    Text(choice.title).tag(choice)
-                }
-            }
-            .pickerStyle(.inline)
+            AppearanceMenuItems(appearance: appearance)
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: "circle.lefthalf.filled")
+                Image(systemName: appearance.colorMode.symbol)
                     .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(scheme == .dark ? Color.primary : skin.accent)
                     .frame(width: 19)
                 Text(L10n.tr("外观")).fontWeight(.medium)
                 Spacer(minLength: 0)
@@ -80,7 +65,8 @@ struct ActionSidebar: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel(L10n.tr("外观"))
-        .accessibilityValue(skin.title)
+        .accessibilityValue("\(skin.title) · \(appearance.colorMode.title)")
+        .help("\(skin.title) · \(appearance.colorMode.title)")
     }
 
     private func navigation(counts: [String?: Int], enabled: Int) -> some View {
@@ -89,8 +75,7 @@ struct ActionSidebar: View {
                 AssistantIcon(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L10n.tr("右键助手"))
-                        .font(.system(size: language.selection == .english ? 14 : 18,
-                                      weight: moonlight ? .semibold : .bold, design: moonlight ? .default : .rounded))
+                        .font(skin.heading(size: language.selection == .english ? 14 : 18))
                         .lineLimit(1)
                         .minimumScaleFactor(0.83)
                     Text("v\(AppVersion.current)")
@@ -104,7 +89,7 @@ struct ActionSidebar: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
-                    row(.all, symbol: "square.grid.2x2.fill", color: .blue, count: store.actions.count)
+                    row(.all, symbol: "square.grid.2x2.fill", color: skin.accent, count: store.actions.count)
                     row(.enabled, symbol: "checkmark.circle.fill", color: .green, count: enabled)
                     row(.favorites, symbol: "star.fill", color: .orange, count: store.actions.filter(\.isFavorite).count)
                     row(.disabled, symbol: "pause.circle.fill", color: .gray, count: store.actions.count - enabled)
@@ -136,11 +121,9 @@ struct ActionSidebar: View {
             }
             Divider().padding(.horizontal, 20).padding(.bottom, 6)
             appearanceMenu
-            if moonlight {
-                Button(action: onPreview) { previewLabel }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut("p")
-            }
+            Button(action: onPreview) { previewLabel }
+                .buttonStyle(.plain)
+                .keyboardShortcut("p")
         }
         .padding(.bottom, 10)
     }
@@ -148,7 +131,7 @@ struct ActionSidebar: View {
     private func row(_ scope: ActionFilter, symbol: String, color: Color, count: Int, group: ActionGroup? = nil) -> some View {
         let selected = filter == scope
         let title = scope.title(in: store.groups)
-        let highlight = RoundedRectangle(cornerRadius: moonlight ? 11 : 19, style: .continuous)
+        let highlight = RoundedRectangle(cornerRadius: skin == .aurora ? 17 : 11, style: .continuous)
         return HStack(spacing: 4) {
             Button {
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { filter = scope }
@@ -157,7 +140,7 @@ struct ActionSidebar: View {
                     Image(systemName: symbol)
                         .frame(width: 18)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? (scheme == .dark ? Color.white : .accentColor) : color)
+                        .foregroundStyle(selected ? (scheme == .dark ? Color.white : skin.accent) : color)
                     Text(title)
                         .fontWeight(selected ? .semibold : .regular)
                         .lineLimit(1)
@@ -168,7 +151,7 @@ struct ActionSidebar: View {
                         .contentTransition(.numericText())
                 }
                 .padding(.vertical, 2)
-                .frame(height: moonlight ? 34 : 38)
+                .frame(height: 34)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -186,6 +169,7 @@ struct ActionSidebar: View {
                     Image(systemName: "ellipsis").frame(width: 18, height: 24)
                 }
                 .menuStyle(.borderlessButton)
+                .tint(nil as Color?)
                 .disabled(store.isConfigurationReadOnly)
                 .menuIndicator(.hidden)
                 .fixedSize()
@@ -196,13 +180,13 @@ struct ActionSidebar: View {
         .background {
             if selected {
                 highlight
-                    .fill(moonlight ? Color.accentColor.opacity(scheme == .dark ? 0.36 : 0.14)
-                          : .white.opacity(scheme == .dark ? 0.16 : 0.62))
+                    .fill(skin == .aurora ? .white.opacity(scheme == .dark ? 0.16 : 0.62)
+                          : skin.accent.opacity(scheme == .dark ? 0.23 : 0.14))
                     .matchedGeometryEffect(id: "selection", in: selection)
             }
         }
         .overlay {
-            if dropTarget == scope { highlight.strokeBorder(Color.accentColor, lineWidth: 1.5) }
+            if dropTarget == scope { highlight.strokeBorder(skin.accent, lineWidth: 1.5) }
         }
     }
 

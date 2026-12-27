@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ActionEditor: View {
     @ObservedObject private var language = LanguageStore.shared
+    @Environment(\.assistantSkin) private var skin
     @Environment(\.dismiss) private var dismiss
     let groups: [ActionGroup]
     let onSave: (ConfiguredAction) -> Bool
@@ -234,7 +235,7 @@ struct ActionEditor: View {
                 .foregroundStyle(.secondary)
             Label(preview.fileName, systemImage: "doc.text")
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.indigo)
+                .foregroundStyle(skin.accent)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if !preview.content.isEmpty {
@@ -245,7 +246,7 @@ struct ActionEditor: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+        .background(skin.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private var builtInTitle: String {

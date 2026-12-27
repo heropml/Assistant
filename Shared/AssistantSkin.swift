@@ -3,6 +3,8 @@ import AppKit
 enum AssistantSkin: String, CaseIterable, Identifiable, Sendable {
     case moonlight
     case aurora
+    case pine
+    case sunset
 
     static let preferenceKey = "assistantSkin"
     static let standard = AssistantSkin.moonlight
@@ -12,16 +14,87 @@ enum AssistantSkin: String, CaseIterable, Identifiable, Sendable {
     }
 
     var id: String { rawValue }
-    var menuMark: String { self == .moonlight ? "AssistantMark" : "AuroraMark" }
+    var iconName: String {
+        switch self {
+        case .moonlight: "AppIcon"
+        case .aurora: "AuroraIcon"
+        case .pine: "PineIcon"
+        case .sunset: "SunsetIcon"
+        }
+    }
+
+    var menuMark: String {
+        switch self {
+        case .moonlight: "AssistantMark"
+        case .aurora: "AuroraMark"
+        case .pine: "PineMark"
+        case .sunset: "SunsetMark"
+        }
+    }
+
     var title: String {
         switch self {
         case .moonlight: L10n.tr("月白")
         case .aurora: L10n.tr("极光")
+        case .pine: L10n.tr("松岚")
+        case .sunset: L10n.tr("落霞")
+        }
+    }
+
+    // Aurora tiles always have a dark base. Finder symbols also need a light-menu variant.
+    static let neon = (cyan: UInt32(0x00E5FF), pink: UInt32(0xFF2BD6), violet: UInt32(0x7B3CFF))
+
+    // Resolve against the menu's actual appearance, which can differ from the app's.
+    var symbolPalette: [NSColor] {
+        switch self {
+        case .moonlight: []
+        case .aurora: [
+            .adaptive(0x007B9A, Self.neon.cyan),
+            .adaptive(0xC216A3, Self.neon.pink),
+            .adaptive(Self.neon.violet, 0xB79AFF)
+        ]
+        case .pine: [.adaptive(0x067362, 0x6FE4C3), .adaptive(0x328478, 0xBAEACA)]
+        case .sunset: [.adaptive(0xB33749, 0xFF967D), .adaptive(0xC45920, 0xFFD28F)]
         }
     }
 }
 
+extension NSColor {
+    convenience init(rgb: UInt32) {
+        self.init(srgbRed: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                  blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    fileprivate static func adaptive(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            NSColor(rgb: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
+        }
+    }
+}
+
+enum ActionIconSource: Equatable {
+    case illustration(String)
+    case application(URL)
+    case symbol(String)
+}
+
 extension ConfiguredAction {
+    var fallbackSymbolName: String { kind == .terminal ? "terminal" : kind.symbolName }
+
+    // The list, preview and Finder must agree on when to keep a user's own icon.
+    func iconSource(for skin: AssistantSkin) -> ActionIconSource {
+        let name = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let asset = auroraIconName {
+            if skin == .aurora { return .illustration(asset) }
+            if kind == .terminal { return .symbol("terminal") }
+        }
+        if kind == .application || kind == .terminal,
+           name.isEmpty || name == kind.symbolName, let url = installedApplicationURL() {
+            return .application(url)
+        }
+        return .symbol(name.isEmpty ? fallbackSymbolName : name)
+    }
+
     // Only use the original illustrations while the user keeps the built-in symbol.
     var auroraIconName: String? {
         switch (id, symbolName.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -50,19 +123,13 @@ final class MenuArtwork {
     }
 
     func menuImage(for action: ConfiguredAction, description: String) -> NSImage? {
-        let configuredName = action.symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let asset = action.auroraIconName {
-            if skin == .aurora, let image = bundledActionImage(named: asset, description: description) {
-                return image
-            }
-            return symbolImage(named: configuredName, fallbackName: action.kind == .terminal ? "terminal" : action.kind.symbolName,
-                               description: description)
-        }
-
-        let usesDefaultSymbol = configuredName.isEmpty || configuredName == action.kind.symbolName
-        if usesDefaultSymbol,
-           (action.kind == .application || action.kind == .terminal),
-           let applicationURL = action.installedApplicationURL() {
+        switch action.iconSource(for: skin) {
+        case .illustration(let name):
+            return bundledActionImage(named: name, description: description)
+                ?? symbolImage(named: action.symbolName, fallbackName: action.fallbackSymbolName, description: description)
+        case .symbol(let name):
+            return symbolImage(named: name, fallbackName: action.fallbackSymbolName, description: description)
+        case .application(let applicationURL):
             return cachedImage("app|\(applicationURL.path)|\(description)") {
                 let source = NSWorkspace.shared.icon(forFile: applicationURL.path)
                 let image = (source.copy() as? NSImage) ?? source
@@ -71,13 +138,6 @@ final class MenuArtwork {
                 return image
             }
         }
-
-        let symbolName = configuredName.isEmpty ? action.kind.symbolName : configuredName
-        return symbolImage(
-            named: symbolName,
-            fallbackName: action.kind.symbolName,
-            description: description
-        )
     }
 
     private func cachedImage(_ key: String, make: () -> NSImage?) -> NSImage? {
@@ -110,12 +170,9 @@ final class MenuArtwork {
             return nil
         }
         var style = NSImage.SymbolConfiguration(pointSize: 13, weight: skin == .moonlight ? .medium : .semibold)
-        if skin == .aurora {
-            style = style.applying(NSImage.SymbolConfiguration(paletteColors: [
-                NSColor(srgbRed: 0, green: 0.898, blue: 1, alpha: 1),
-                NSColor(srgbRed: 1, green: 0.169, blue: 0.839, alpha: 1),
-                NSColor(srgbRed: 0.482, green: 0.235, blue: 1, alpha: 1),
-            ]))
+        let palette = skin.symbolPalette
+        if !palette.isEmpty {
+            style = style.applying(NSImage.SymbolConfiguration(paletteColors: palette))
         }
         let configured = source.withSymbolConfiguration(style) ?? source
         let image = (configured.copy() as? NSImage) ?? configured

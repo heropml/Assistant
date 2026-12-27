@@ -70,13 +70,18 @@ APP_ICON_MTIME="$(/usr/bin/stat -f '%m' "${APP}/Contents/Resources/AppIcon.icns"
 [[ -f "${EXTENSION}/Contents/Resources/Assets.car" ]]
 APP_ASSET_INFO="$(/usr/bin/assetutil --info "${APP}/Contents/Resources/Assets.car")"
 EXTENSION_ASSET_INFO="$(/usr/bin/assetutil --info "${EXTENSION}/Contents/Resources/Assets.car")"
-[[ "${APP_ASSET_INFO}" == *'"Name" : "AssistantMark"'* ]]
-[[ "${APP_ASSET_INFO}" == *'"Template Mode" : "template"'* ]]
-[[ "${EXTENSION_ASSET_INFO}" == *'"Name" : "AssistantMark"'* ]]
-[[ "${EXTENSION_ASSET_INFO}" == *'"Template Mode" : "template"'* ]]
-[[ "${APP_ASSET_INFO}" == *'"Name" : "AuroraIcon"'* ]]
+for ASSETS in "${APP_ASSET_INFO}" "${EXTENSION_ASSET_INFO}"; do
+  print -r -- "${ASSETS}" | /usr/bin/jq -e \
+    'any(.[]; .Name == "AssistantMark" and .["Template Mode"] == "template")' >/dev/null
+done
+for ICON in AuroraIcon PineIcon SunsetIcon; do
+  print -r -- "${APP_ASSET_INFO}" | /usr/bin/jq -e --arg name "${ICON}" \
+    'any(.[]; .Name == $name and ((.["Template Mode"] // "original") == "original"))' >/dev/null
+done
 for ACTION_ICON_NAME in \
   "AuroraMark" \
+  "PineMark" \
+  "SunsetMark" \
   "ActionCopyPath" \
   "ActionNewTextFile" \
   "ActionTerminal"; do
@@ -98,4 +103,4 @@ mkdir -p "${UNPACK_DIR}"
 /usr/bin/ditto -x -k "${ZIP}" "${UNPACK_DIR}"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "${UNPACK_DIR}/RightClickAssistant.app"
 
-print "完整验证通过（配置、执行器、大小图标、图标缓存刷新标记、菜单栏/Finder 模板图标、动作原色图标、Debug/Release 代码、arm64 架构、嵌套扩展、本地签名、ZIP 解包）"
+print "完整验证通过（配置、执行器、四套外观图标、图标缓存刷新标记、菜单栏/Finder 模板图标、动作原色图标、Debug/Release 代码、arm64 架构、嵌套扩展、本地签名、ZIP 解包）"

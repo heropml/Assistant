@@ -17,19 +17,43 @@ struct MenuPreviewSmoke {
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
 
         testSkinArtwork()
+        testColorModes()
         testMenuOrdering(markdown)
         testExamples()
         testSelectionLimit(markdown)
         testExclusions(directory: directory, markdown: markdown, text: text, outside: outside, alias: alias)
         testVisibilityMatchesFinder(urls: [markdown, text, directory])
-        print("菜单预览测试通过（收藏上限、分组顺序、隐藏原因及真实匹配规则一致性）")
+        print("菜单预览测试通过（四套外观、三种明暗模式、图标与回退、收藏上限、分组顺序、隐藏原因及真实匹配规则一致性）")
+    }
+
+    private static func testColorModes() {
+        let suite = "AppearanceTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(AssistantColorMode.read(from: defaults) == .system)
+        defaults.set("unknown", forKey: AssistantColorMode.preferenceKey)
+        precondition(AssistantColorMode.read(from: defaults) == .system)
+        precondition(AssistantColorMode.system.appearance == nil)
+        precondition(AssistantColorMode.light.appearance?.name == .aqua)
+        precondition(AssistantColorMode.dark.appearance?.name == .darkAqua)
+        for skin in AssistantSkin.allCases {
+            defaults.set(skin.rawValue, forKey: AssistantSkin.preferenceKey)
+            for mode in [AssistantColorMode.light, .dark, .system] {
+                defaults.set(mode.rawValue, forKey: AssistantColorMode.preferenceKey)
+                precondition(AssistantColorMode.read(from: defaults) == mode)
+                precondition(AssistantSkin.read(from: defaults) == skin)
+            }
+        }
     }
 
     private static func testSkinArtwork() {
         let suite = "SkinTest.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(AssistantSkin.allCases == [.moonlight, .aurora])
+        let skins = AssistantSkin.allCases
+        precondition(skins == [.moonlight, .aurora, .pine, .sunset])
+        precondition(Set(skins.map(\.menuMark)).count == skins.count)
+        precondition(Set(skins.map(\.iconName)).count == skins.count)
         precondition(AssistantSkin.read(from: defaults) == .moonlight)
         defaults.set("unknown", forKey: AssistantSkin.preferenceKey)
         precondition(AssistantSkin.read(from: defaults) == .moonlight)
@@ -38,11 +62,24 @@ struct MenuPreviewSmoke {
         var custom = actions[0]
         custom.symbolName = "star"
         precondition(custom.auroraIconName == nil)
-        for skin in [AssistantSkin.moonlight, .aurora, .moonlight] {
+        let terminal = actions.first { $0.id == "terminal.system" }!
+        var thirdParty = ConfiguredAction(kind: .application, title: "App", targetPath: "/Applications")
+        let application = ActionIconSource.application(URL(fileURLWithPath: "/Applications", isDirectory: true))
+        var invalidTerminal = terminal
+        invalidTerminal.symbolName = "nonexistent.symbol.test"
+        for skin in skins + [.moonlight] {
             defaults.set(skin.rawValue, forKey: AssistantSkin.preferenceKey)
             let renderer = MenuArtwork(skin: AssistantSkin.read(from: defaults))
+            precondition(renderer.skin == skin)
+            precondition(custom.iconSource(for: skin) == .symbol("star"))
+            precondition(terminal.iconSource(for: skin) == (skin == .aurora ? .illustration("ActionTerminal") : .symbol("terminal")))
+            thirdParty.symbolName = " "
+            precondition(thirdParty.iconSource(for: skin) == application)
+            thirdParty.symbolName = "  star "
+            precondition(thirdParty.iconSource(for: skin) == .symbol("star"))
             let isTemplate = skin == .moonlight
-            for action in actions + [custom] {
+            precondition(skin.symbolPalette.isEmpty == isTemplate)
+            for action in actions + [custom, invalidTerminal, thirdParty] {
                 let icon = renderer.menuImage(for: action, description: action.title)
                 precondition(icon?.isTemplate == isTemplate, "图标外观不符 \(action.title)")
                 precondition(icon?.size == NSSize(width: 16, height: 16))

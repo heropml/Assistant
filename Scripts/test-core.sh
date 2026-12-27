@@ -53,6 +53,8 @@ swiftc "${SWIFT_FLAGS[@]}" \
 
 swiftc "${SWIFT_FLAGS[@]}" \
   "${SHARED_SOURCES[@]}" \
+  "${PROJECT_DIR}/RightClickAssistant/AssistantAppearance.swift" \
+  "${PROJECT_DIR}/RightClickAssistant/LandscapeBackdrop.swift" \
   "${PROJECT_DIR}/Tests/MenuPreviewSmoke.swift" \
   -o "${TEST_DIR}/MenuPreviewSmoke"
 "${TEST_DIR}/MenuPreviewSmoke"

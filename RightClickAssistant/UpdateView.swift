@@ -3,12 +3,13 @@ import SwiftUI
 struct UpdateView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var updater: UpdateManager
+    @Environment(\.assistantSkin) private var skin
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text(L10n.tr("软件更新")).font(.title2.bold())
+                Text(L10n.tr("软件更新")).font(skin.heading(size: 17))
                 Spacer()
                 Text(L10n.tr("当前 v%@", String(describing: AppVersion.current))).foregroundStyle(.secondary)
             }

@@ -6,16 +6,26 @@ struct SettingsView: View {
     @ObservedObject private var appearance = SkinStore.shared
     private var skin: AssistantSkin { appearance.selection }
     @ObservedObject private var language = LanguageStore.shared
+    @Environment(\.colorScheme) private var scheme
     @State private var showsSetupGuide = false
     var body: some View {
         Form {
             Section(L10n.tr("外观")) {
-                HStack(spacing: 16) {
+                HStack(spacing: 10) {
                     ForEach(AssistantSkin.allCases) { choice in
                         skinButton(choice)
                     }
                 }
                 .padding(.vertical, 4)
+                Picker(selection: $appearance.colorMode) {
+                    ForEach(AssistantColorMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                } label: {
+                    Label(L10n.tr("明暗模式"), systemImage: appearance.colorMode.symbol)
+                }
+                .pickerStyle(.segmented)
+                .tint(skin.buttonTint)
             }
             Section(L10n.tr("界面语言")) {
                 Picker(L10n.tr("语言"), selection: $language.selection) {
@@ -41,10 +51,10 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .padding()
-        .frame(width: 560, height: min(652, (NSScreen.main?.visibleFrame.height ?? 712) - 60))
+        .frame(width: 560, height: min(712, (NSScreen.main?.visibleFrame.height ?? 772) - 60))
         .background { AssistantBackdrop(subdued: true) }
         .sheet(isPresented: $showsSetupGuide, onDismiss: { hasSeenSetupGuide = true }) { SetupGuideView() }
-        .environment(\.assistantSkin, skin)
+        .assistantTheme(skin)
     }
 
     private func skinButton(_ choice: AssistantSkin) -> some View {
@@ -54,14 +64,17 @@ struct SettingsView: View {
             VStack(spacing: 7) {
                 skinPreview(choice)
                     .clipShape(frame)
-                    .overlay(frame.strokeBorder(selected ? Color.accentColor : .primary.opacity(0.15), lineWidth: selected ? 2 : 1))
+                    .overlay(frame.strokeBorder(selected ? choice.accent : .primary.opacity(0.15), lineWidth: selected ? 2 : 1))
                     .accessibilityHidden(true)
                 HStack(spacing: 5) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? Color.accentColor : .secondary)
-                    Text(choice.title).font(.body.weight(selected ? .medium : .regular))
+                        .foregroundStyle(selected ? choice.accent : .secondary)
+                    Text(choice.title)
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .lineLimit(1)
                 }
             }
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -69,34 +82,34 @@ struct SettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func skinPreview(_ skin: AssistantSkin) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(.background.opacity(0.48))
-                .frame(width: 44)
-                .overlay(alignment: .top) {
-                    Capsule().fill(Color.accentColor).frame(height: 6).padding(5)
-                }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Capsule().fill(.primary.opacity(0.55)).frame(width: 38, height: 4)
-                    Spacer()
-                    Capsule().fill(Color.accentColor).frame(width: 26, height: 8)
-                }
+    private func skinPreview(_ choice: AssistantSkin) -> some View {
+        HStack(spacing: 5) {
+            VStack(spacing: 5) {
+                AssistantIcon(size: 20)
+                Capsule().fill(choice.accent).frame(height: 4)
+                Capsule().fill(.secondary.opacity(0.4)).frame(height: 3)
+                Spacer(minLength: 0)
+            }
+            .padding(4)
+            .frame(width: 28)
+            .background(.background.opacity(0.48), in: RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .trailing, spacing: 5) {
+                Capsule().fill(choice.buttonTint).frame(width: 18, height: 6)
                 VStack(spacing: 4) {
-                    ForEach([Color.blue, .orange, .teal], id: \.self) { color in
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 7, height: 7)
-                            Capsule().fill(.secondary.opacity(0.40)).frame(height: 3)
+                    ForEach(0..<3) { _ in
+                        HStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 2).fill(choice.accent).frame(width: 6, height: 6)
+                            Capsule().fill(.secondary.opacity(0.4)).frame(height: 3)
                         }
                     }
                 }
                 .padding(6)
-                .background(.background.opacity(skin == .moonlight ? 0.84 : 0.55), in: RoundedRectangle(cornerRadius: 6))
+                .background(choice.panelFill(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: 6))
             }
         }
-        .padding(8)
-        .frame(height: 76)
-        .background { AssistantBackdrop().environment(\.assistantSkin, skin) }
+        .padding(6)
+        .frame(height: 72)
+        .background { AssistantBackdrop() }
+        .environment(\.assistantSkin, choice)
     }
 }
