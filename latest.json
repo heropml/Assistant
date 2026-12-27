@@ -1,10 +1,10 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "url_mac": [
-    "https://github.com/heropml/Assistant/releases/download/v1.3.0/RightClickAssistant_v1.3.0_arm64.dmg"
+    "https://github.com/heropml/Assistant/releases/download/v1.4.0/RightClickAssistant_v1.4.0_arm64.dmg"
   ],
   "arch_mac": "arm64",
-  "sha256_mac": "3cf3add9a1a9b81c0003249a560e6484e9923660329e2dd67fb43a1cc2fb7241",
-  "size_mac": 2841600,
-  "notes": "新增默认「月白」外观，可随时切换至「极光」。侧栏、菜单栏、运行中的 Dock 和 Finder 右键图标自动跟随，菜单预览与 Finder 共用图标。"
+  "sha256_mac": "cada4299477b9e107c295dc7b070d4e6dbc35b02a4df8c135955cff902a85e92",
+  "size_mac": 4098560,
+  "notes": "新增「松岚」和「落霞」，四套外观均可跟随系统或固定浅色、深色。侧栏、菜单栏和设置同步切换，重启保留选择。菜单预览与 Finder 共用图标。"
 }
