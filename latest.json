@@ -1,10 +1,10 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "url_mac": [
-    "https://github.com/heropml/Assistant/releases/download/v1.2.0/RightClickAssistant_v1.2.0_arm64.dmg"
+    "https://github.com/heropml/Assistant/releases/download/v1.2.1/RightClickAssistant_v1.2.1_arm64.dmg"
   ],
   "arch_mac": "arm64",
-  "sha256_mac": "4ffae8a8022f7ada20cb735048b25993720f60c84cb6c02eed92abd0b8d175a6",
-  "size_mac": 2254848,
-  "notes": "macOS 26 新增原生液态玻璃界面。用 ⌘F 搜索动作，按 ⌘P 预览五种右键场景。新增每日笔记和动态文件模板，修复拖拽排序、多窗口编辑冲突和剪切粘贴重试问题。"
+  "sha256_mac": "442c3d5a246f452fd1f1bb3c72c557f94e19717fccde06e6a9beefdc01da1662",
+  "size_mac": 2256384,
+  "notes": "修复在 Finder 选择“在终端打开”等动作时助手主窗口跟着弹出的问题。连续执行右键动作时，后台进程会等待任务完成。"
 }
