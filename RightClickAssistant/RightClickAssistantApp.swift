@@ -80,6 +80,7 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         initialLaunchResolved = true
         store.keepRunning()
         let application = NSApplication.shared
+        SkinStore.shared.updateDockIcon()
         application.setActivationPolicy(.regular)
         application.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
         application.activate(ignoringOtherApps: true)
@@ -87,11 +88,12 @@ private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct AssistantMenuBarLabel: View {
+    @ObservedObject private var appearance = SkinStore.shared
     @ObservedObject var store: ActionStore
 
     var body: some View {
         HStack(spacing: 4) {
-            Label(L10n.tr("右键助手"), image: "AssistantMark")
+            Label(L10n.tr("右键助手"), image: appearance.selection.menuMark)
                 .labelStyle(.iconOnly)
             if store.runningExecutionCount > 0 {
                 Text("\(store.runningExecutionCount)")
@@ -137,6 +139,7 @@ private struct AssistantMenuBarContent: View {
     private func showMainWindow() {
         store.keepRunning()
         let application = NSApplication.shared
+        SkinStore.shared.updateDockIcon()
         application.setActivationPolicy(.regular)
         if let window = application.windows.first(where: { AppLanguage.allCases.map(\.appName).contains($0.title) }) {
             if window.isMiniaturized {

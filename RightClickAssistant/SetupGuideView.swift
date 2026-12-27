@@ -10,10 +10,7 @@ struct SetupGuideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable()
-                    .frame(width: 54, height: 54)
-                    .accessibilityHidden(true)
+                AssistantIcon(size: 54)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(L10n.tr("开始使用右键助手"))
                         .font(.title2.bold())

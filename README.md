@@ -3,7 +3,7 @@
 [![macOS](https://img.shields.io/badge/macOS-14%2B-blue)](https://www.apple.com/macos/)
 [![Architecture](https://img.shields.io/badge/Apple%20Silicon-arm64-black)](#安装与启用)
 [![Swift](https://img.shields.io/badge/Swift-6-orange)](https://www.swift.org/)
-[![Version](https://img.shields.io/badge/version-1.2.1-green)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-green)](CHANGELOG.md)
 
 一个可配置的 macOS Finder 右键助手，支持文件操作、应用启动、文件模板及脚本，并提供中英文界面。
 
@@ -54,6 +54,10 @@ cd Assistant
 ## 使用说明
 
 ### 窗口外观
+
+默认使用银蓝色的“月白”。点击主窗口侧栏底部的“外观”，或在设置窗口顶部预览并切换“月白”和“极光”。选择保存在本机，不会改动 Finder 动作或导出的配置文件。
+
+侧栏、菜单栏、运行中的 Dock 和菜单预览会同步切换图标。下次打开 Finder 右键菜单时，“月白”使用随系统明暗变化的单色符号，“极光”使用彩色图标。第三方应用保留自己的图标。Finder 中的应用文件始终显示安装包自带的“月白”图标。
 
 主窗口、菜单预览和编辑器自动跟随系统外观。系统开启“降低透明度”时，应用会隐藏彩色背景并使用更实的底色。开启“减弱动态效果”时，侧栏和菜单预览会直接切换选项。窗口较窄时，底部工具栏会收起部分文字，将指针停留在图标上即可查看用途。
 

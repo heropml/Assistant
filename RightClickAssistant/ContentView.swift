@@ -11,6 +11,9 @@ struct ContentView: View {
     @ObservedObject private var language = LanguageStore.shared
     @EnvironmentObject private var store: ActionStore
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.appearsActive) private var appearsActive
+    @ObservedObject private var appearance = SkinStore.shared
+    private var skin: AssistantSkin { appearance.selection }
     @State private var editingAction: ActionEditorContext?
     @State private var groupEditor: GroupEditorContext?
     @State private var groupPendingDeletion: ActionGroup?
@@ -31,6 +34,7 @@ struct ContentView: View {
         HStack(spacing: 24) {
             ActionSidebar(
                 filter: $filter,
+                skin: $appearance.selection,
                 onAddGroup: { groupEditor = GroupEditorContext(group: ActionGroup(title: L10n.tr("新分组")), isNew: true) },
                 onEditGroup: { groupEditor = GroupEditorContext(group: $0, isNew: false) },
                 onDeleteGroup: {
@@ -112,13 +116,14 @@ struct ContentView: View {
         } message: {
             Text(transferError ?? "")
         }
+        .environment(\.assistantSkin, skin)
     }
 
     private func header(count: Int) -> some View {
-        VStack(spacing: 18) {
+        VStack(spacing: skin == .moonlight ? 14 : 18) {
             HStack(spacing: 12) {
                 Text(filter.title(in: store.groups))
-                    .font(.system(size: 26, weight: .bold))
+                    .font(skin == .moonlight ? .system(size: 23, weight: .semibold) : .system(size: 26, weight: .bold))
                     .lineLimit(1)
                 Text(String(count))
                     .font(.title3.monospacedDigit().weight(.medium))
@@ -174,7 +179,7 @@ struct ContentView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 36)
+                .frame(height: toolbarHeight)
                 .assistantGlass(in: Capsule())
                 .overlay {
                     if searchFocused {
@@ -194,7 +199,7 @@ struct ContentView: View {
             }
         }
         .padding(.top, 17)
-        .padding(.bottom, 18)
+        .padding(.bottom, skin == .moonlight ? 14 : 18)
     }
 
     private var executionStatus: some View {
@@ -336,9 +341,15 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .foregroundStyle(.white)
-        .assistantGlass(in: Capsule(), interactive: true, tint: Color(red: 0.02, green: 0.32, blue: 0.88))
+        .foregroundStyle(appearsActive ? Color.white : .primary)
+        .assistantGlass(in: Capsule(), interactive: true, tint: appearsActive ? addActionTint : nil)
     }
+
+    private var addActionTint: Color {
+        skin == .moonlight ? .accentColor : Color(red: 0.02, green: 0.32, blue: 0.88)
+    }
+
+    private var toolbarHeight: CGFloat { skin == .moonlight ? 32 : 36 }
 
     private func toolbarLabel(_ title: String, systemImage: String) -> some View {
         HStack(spacing: 7) {
@@ -347,8 +358,8 @@ struct ContentView: View {
             Image(systemName: "chevron.down").font(.caption.weight(.semibold))
         }
         .font(.body.weight(.medium))
-        .padding(.horizontal, 15)
-        .frame(height: 36)
+        .padding(.horizontal, skin == .moonlight ? 13 : 15)
+        .frame(height: toolbarHeight)
         .contentShape(Capsule())
     }
 

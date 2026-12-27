@@ -25,10 +25,14 @@ final class FinderSync: FIFinderSync {
     private let configurationCache = SharedConfigurationCache()
     private var menuActionContexts: [Int: MenuActionContext] = [:]
     private var nextMenuActionTag = 1
-    // Menus are rebuilt on every right-click. Reuse tinted symbols, app icons
-    // and bundled artwork instead of re-rendering them each time.
-    private var imageCache: [String: NSImage] = [:]
-    private static let imageCacheLimit = 256
+    private var artwork = MenuArtwork(skin: .standard, bundle: Bundle(for: FinderSync.self))
+
+    private func refreshArtwork() {
+        let skin = AssistantSkin.read()
+        if skin != artwork.skin {
+            artwork = MenuArtwork(skin: skin, bundle: Bundle(for: FinderSync.self))
+        }
+    }
 
     override init() {
         super.init()
@@ -79,7 +83,9 @@ final class FinderSync: FIFinderSync {
     override var toolbarItemName: String { L10n.tr("右键助手") }
     override var toolbarItemToolTip: String { L10n.tr("常用 Finder 操作") }
     override var toolbarItemImage: NSImage {
-        brandImage(pointSize: 20, language: .current)
+        SharedPreferences.defaults.synchronize()
+        refreshArtwork()
+        return artwork.brandImage(pointSize: 20, language: .current)
     }
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
@@ -99,6 +105,7 @@ final class FinderSync: FIFinderSync {
         let isContainer = context.isContainer
         // The cache synchronizes the shared defaults before comparing data.
         let configuration = configurationCache.configuration()
+        refreshArtwork()
         // Read the language once; every title below would otherwise look it up again.
         let language = AppLanguage.current
         let brandTitle = L10n.text("右键助手", language: language)
@@ -121,7 +128,7 @@ final class FinderSync: FIFinderSync {
 
         if !menu.sections.isEmpty {
             let assistantItem = NSMenuItem(title: brandTitle, action: nil, keyEquivalent: "")
-            assistantItem.image = brandImage(pointSize: 16, language: language)
+            assistantItem.image = artwork.brandImage(pointSize: 16, language: language)
             let submenu = buildSubmenu(
                 sections: menu.sections,
                 urls: urls,
@@ -192,7 +199,7 @@ final class FinderSync: FIFinderSync {
             if let group = section.group {
                 let groupTitle = group.displayTitle(language: language)
                 let groupItem = NSMenuItem(title: groupTitle, action: nil, keyEquivalent: "")
-                groupItem.image = cyberSymbolImage(
+                groupItem.image = artwork.symbolImage(
                     named: group.symbolName,
                     fallbackName: "folder.fill",
                     description: groupTitle
@@ -223,131 +230,8 @@ final class FinderSync: FIFinderSync {
         nextMenuActionTag += 1
         menuActionContexts[tag] = MenuActionContext(action: action, urls: urls, isContainer: isContainer)
         item.tag = tag
-        item.image = menuImage(for: action, description: title)
+        item.image = artwork.menuImage(for: action, description: title)
         return item
-    }
-
-    private func menuImage(for action: ConfiguredAction, description: String) -> NSImage? {
-        let configuredName = action.symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let assetName = bundledDefaultActionImageName(for: action, configuredName: configuredName),
-           let image = bundledActionImage(named: assetName, description: description) {
-            return image
-        }
-
-        let usesDefaultSymbol = configuredName.isEmpty || configuredName == action.kind.symbolName
-        if usesDefaultSymbol,
-           (action.kind == .application || action.kind == .terminal),
-           let applicationURL = action.installedApplicationURL() {
-            return cachedImage("app|\(applicationURL.path)|\(description)") {
-                let source = NSWorkspace.shared.icon(forFile: applicationURL.path)
-                let image = (source.copy() as? NSImage) ?? source
-                image.size = NSSize(width: 16, height: 16)
-                image.accessibilityDescription = description
-                return image
-            }
-        }
-
-        let symbolName = configuredName.isEmpty ? action.kind.symbolName : configuredName
-        return cyberSymbolImage(
-            named: symbolName,
-            fallbackName: action.kind.symbolName,
-            description: description
-        )
-    }
-
-    private func cachedImage(_ key: String, make: () -> NSImage?) -> NSImage? {
-        if let cached = imageCache[key] { return cached }
-        guard let image = make() else { return nil }
-        if imageCache.count >= Self.imageCacheLimit {
-            imageCache.removeAll(keepingCapacity: true)
-        }
-        imageCache[key] = image
-        return image
-    }
-
-    private func cyberSymbolImage(
-        named name: String,
-        fallbackName: String,
-        description: String
-    ) -> NSImage? {
-        cachedImage("symbol|\(name)|\(fallbackName)|\(description)") {
-            renderCyberSymbolImage(named: name, fallbackName: fallbackName, description: description)
-        }
-    }
-
-    private func renderCyberSymbolImage(
-        named name: String,
-        fallbackName: String,
-        description: String
-    ) -> NSImage? {
-        guard let source = NSImage(systemSymbolName: name, accessibilityDescription: description)
-                ?? NSImage(systemSymbolName: fallbackName, accessibilityDescription: description) else {
-            return nil
-        }
-        let sizing = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        let palette = NSImage.SymbolConfiguration(paletteColors: [
-            NSColor(srgbRed: 0, green: 0.898, blue: 1, alpha: 1),
-            NSColor(srgbRed: 1, green: 0.169, blue: 0.839, alpha: 1),
-            NSColor(srgbRed: 0.482, green: 0.235, blue: 1, alpha: 1),
-        ])
-        let configured = source.withSymbolConfiguration(sizing.applying(palette)) ?? source
-        let image = (configured.copy() as? NSImage) ?? configured
-        image.size = NSSize(width: 16, height: 16)
-        image.isTemplate = false
-        image.accessibilityDescription = description
-        return image
-    }
-
-    private func bundledDefaultActionImageName(
-        for action: ConfiguredAction,
-        configuredName: String
-    ) -> String? {
-        switch (action.id, configuredName) {
-        case ("builtin.copyPath", "point.topleft.down.to.point.bottomright.curvepath"):
-            "ActionCopyPath"
-        case ("template.text", "doc.badge.plus"):
-            "ActionNewTextFile"
-        case ("terminal.system", "apple.terminal"):
-            "ActionTerminal"
-        default:
-            nil
-        }
-    }
-
-    private func bundledActionImage(named name: String, description: String) -> NSImage? {
-        guard !name.isEmpty else { return nil }
-        return cachedImage("asset|\(name)|\(description)") {
-            guard let source = Bundle(for: FinderSync.self).image(forResource: NSImage.Name(name)) else {
-                return nil
-            }
-            let image = (source.copy() as? NSImage) ?? source
-            image.size = NSSize(width: 16, height: 16)
-            // Action artwork is intentionally multicolour. Marking it as a template makes
-            // AppKit discard the cyan/magenta cyber palette and render a monochrome mask.
-            image.isTemplate = false
-            image.accessibilityDescription = description
-            return image
-        }
-    }
-
-    private func brandImage(pointSize: CGFloat, language: AppLanguage) -> NSImage {
-        let description = L10n.text("右键助手", language: language)
-        let cached = cachedImage("brand|\(pointSize)|\(description)") {
-            let assetName = NSImage.Name("AssistantMark")
-            let source = Bundle(for: FinderSync.self).image(forResource: assetName)
-                ?? NSImage(named: assetName)
-                ?? NSImage(
-                    systemSymbolName: "cursorarrow.click.2",
-                    accessibilityDescription: description
-                )
-                ?? NSImage()
-            let image = (source.copy() as? NSImage) ?? source
-            image.size = NSSize(width: pointSize, height: pointSize)
-            image.isTemplate = true
-            image.accessibilityDescription = description
-            return image
-        }
-        return cached ?? NSImage()
     }
 
     private func targetContext(for menuKind: FIMenuKind) -> (urls: [URL], isContainer: Bool) {

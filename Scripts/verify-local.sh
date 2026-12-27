@@ -74,13 +74,16 @@ EXTENSION_ASSET_INFO="$(/usr/bin/assetutil --info "${EXTENSION}/Contents/Resourc
 [[ "${APP_ASSET_INFO}" == *'"Template Mode" : "template"'* ]]
 [[ "${EXTENSION_ASSET_INFO}" == *'"Name" : "AssistantMark"'* ]]
 [[ "${EXTENSION_ASSET_INFO}" == *'"Template Mode" : "template"'* ]]
+[[ "${APP_ASSET_INFO}" == *'"Name" : "AuroraIcon"'* ]]
 for ACTION_ICON_NAME in \
+  "AuroraMark" \
   "ActionCopyPath" \
   "ActionNewTextFile" \
   "ActionTerminal"; do
-  print -r -- "${EXTENSION_ASSET_INFO}" \
-    | /usr/bin/jq -e --arg name "${ACTION_ICON_NAME}" \
+  for ASSETS in "${APP_ASSET_INFO}" "${EXTENSION_ASSET_INFO}"; do
+    print -r -- "${ASSETS}" | /usr/bin/jq -e --arg name "${ACTION_ICON_NAME}" \
       'any(.[]; .Name == $name and ((.["Template Mode"] // "original") == "original"))' >/dev/null
+  done
 done
 for RESERVED_SYMBOL_NAME in \
   "point.topleft.down.to.point.bottomright.curvepath" \

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @main
 struct MenuPreviewSmoke {
@@ -16,12 +16,42 @@ struct MenuPreviewSmoke {
         let alias = root.appendingPathComponent("alias")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
 
+        testSkinArtwork()
         testMenuOrdering(markdown)
         testExamples()
         testSelectionLimit(markdown)
         testExclusions(directory: directory, markdown: markdown, text: text, outside: outside, alias: alias)
         testVisibilityMatchesFinder(urls: [markdown, text, directory])
         print("菜单预览测试通过（收藏上限、分组顺序、隐藏原因及真实匹配规则一致性）")
+    }
+
+    private static func testSkinArtwork() {
+        let suite = "SkinTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(AssistantSkin.allCases == [.moonlight, .aurora])
+        precondition(AssistantSkin.read(from: defaults) == .moonlight)
+        defaults.set("unknown", forKey: AssistantSkin.preferenceKey)
+        precondition(AssistantSkin.read(from: defaults) == .moonlight)
+        let actions = AssistantConfiguration.defaultValue.actions
+        precondition(actions.compactMap(\.auroraIconName) == ["ActionCopyPath", "ActionNewTextFile", "ActionTerminal"])
+        var custom = actions[0]
+        custom.symbolName = "star"
+        precondition(custom.auroraIconName == nil)
+        for skin in [AssistantSkin.moonlight, .aurora, .moonlight] {
+            defaults.set(skin.rawValue, forKey: AssistantSkin.preferenceKey)
+            let renderer = MenuArtwork(skin: AssistantSkin.read(from: defaults))
+            let isTemplate = skin == .moonlight
+            for action in actions + [custom] {
+                let icon = renderer.menuImage(for: action, description: action.title)
+                precondition(icon?.isTemplate == isTemplate, "图标外观不符 \(action.title)")
+                precondition(icon?.size == NSSize(width: 16, height: 16))
+                precondition(icon === renderer.menuImage(for: action, description: action.title))
+            }
+            precondition(renderer.brandImage(pointSize: 20, language: .english).isTemplate == isTemplate)
+            precondition(renderer.symbolImage(named: "invalid-symbol", fallbackName: "folder.fill",
+                                               description: "group")?.isTemplate == isTemplate)
+        }
     }
 
     private static func testExamples() {

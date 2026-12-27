@@ -13,6 +13,9 @@ struct LocalizationSmoke {
         }
         precondition(L10n.text("右键助手", language: .english) == "Right-Click Assistant")
         precondition(L10n.text("右键助手", language: .simplifiedChinese) == "右键助手")
+        precondition(L10n.text("外观", language: .english) == "Theme")
+        precondition(L10n.text("极光", language: .english) == "Aurora")
+        precondition(L10n.text("月白", language: .english) == "Moonlight")
         let userInput = "客户 %@ 100% 中文"
         precondition(L10n.text("已完成：%@", arguments: [userInput], language: .english) == "Completed: \(userInput)")
         precondition(L10n.text("正在下载 %@%", arguments: ["50"], language: .english) == "Downloading 50%")

@@ -236,7 +236,65 @@ private func drawFullMark(in context: CGContext, logicalSize: Int, deviceScale: 
     context.strokePath()
 }
 
-private func renderIcon(pixelSize: Int, logicalSize: Int) -> CGImage {
+private func drawMoonlight(in context: CGContext, logicalSize: Int, deviceScale: CGFloat) {
+    let tiny = logicalSize <= 32
+    let tile = roundedRect(CGRect(x: 64, y: 64, width: 896, height: 896), radius: 216)
+    func gradient(_ path: CGPath, colors: [CGColor], start: CGPoint, end: CGPoint) {
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        let ramp = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: nil)!
+        context.drawLinearGradient(ramp, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        context.restoreGState()
+    }
+    func shadow(_ path: CGPath, opacity: CGFloat) {
+        guard !tiny else { return }
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -12 * deviceScale), blur: 21 * deviceScale,
+                          color: color(0x174696, alpha: opacity))
+        context.addPath(path)
+        context.setFillColor(color(0xD3E6FA))
+        context.fillPath()
+        context.restoreGState()
+    }
+    shadow(tile, opacity: 0.32)
+    gradient(tile, colors: [color(0xFFFFFF), color(0xE0EFFF), color(0xB3CBE9)],
+             start: CGPoint(x: 320, y: 80), end: CGPoint(x: 640, y: 960))
+    if !tiny {
+        context.saveGState()
+        context.addPath(tile)
+        context.clip()
+        let arc = CGPath(ellipseIn: CGRect(x: -190, y: 424, width: 1260, height: 1060), transform: nil)
+        gradient(arc, colors: [color(0xFFFFFF, alpha: 0.90), color(0xD1E5FF, alpha: 0.26)],
+                 start: CGPoint(x: 430, y: 424), end: CGPoint(x: 570, y: 970))
+        context.restoreGState()
+        context.setStrokeColor(color(0xFFFFFF, alpha: 0.75))
+        context.setLineWidth(10)
+        context.addPath(tile)
+        context.strokePath()
+    }
+
+    let mark = CGMutablePath()
+    mark.move(to: CGPoint(x: 222, y: 202))
+    for (x, y) in [(222, 719), (350, 592), (441, 800), (544, 755), (453, 553), (616, 534)] {
+        mark.addLine(to: CGPoint(x: x, y: y))
+    }
+    mark.closeSubpath()
+    for (index, x) in [486, 612, 716].enumerated() {
+        let rail = CGRect(x: x, y: 246 + index * 133, width: 824 - x, height: tiny ? 82 : 72)
+        mark.addPath(roundedRect(rail, radius: rail.height / 2))
+    }
+    shadow(mark, opacity: 0.28)
+    gradient(mark, colors: [color(0x45BDFF), color(0x087CFF), color(0x1544C4)],
+             start: CGPoint(x: 250, y: 180), end: CGPoint(x: 522, y: 790))
+    context.setStrokeColor(color(0x075AC4, alpha: tiny ? 1 : 0.65))
+    context.setLineJoin(.round)
+    context.setLineWidth(tiny ? 24 : 9)
+    context.addPath(mark)
+    context.strokePath()
+}
+
+private func renderIcon(pixelSize: Int, logicalSize: Int, moonlight: Bool) -> CGImage {
     let context = CGContext(
         data: nil,
         width: pixelSize,
@@ -252,6 +310,10 @@ private func renderIcon(pixelSize: Int, logicalSize: Int) -> CGImage {
     let scale = CGFloat(pixelSize) / 1_024
     context.scaleBy(x: scale, y: -scale)
 
+    if moonlight {
+        drawMoonlight(in: context, logicalSize: logicalSize, deviceScale: scale)
+        return context.makeImage()!
+    }
     drawBackground(in: context, logicalSize: logicalSize, deviceScale: scale)
     if logicalSize <= 32 {
         drawTinyMark(in: context, logicalSize: logicalSize)
@@ -285,14 +347,26 @@ private let outputURL = projectURL
     .appendingPathComponent("RightClickAssistant/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
 
 try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
-for slot in slots {
-    let image = renderIcon(pixelSize: slot.pixelSize, logicalSize: slot.logicalSize)
-    validateClearEdges(of: image, fileName: slot.fileName)
+private func writeIcon(pixelSize: Int, logicalSize: Int, moonlight: Bool, to url: URL) throws {
+    let image = renderIcon(pixelSize: pixelSize, logicalSize: logicalSize, moonlight: moonlight)
+    validateClearEdges(of: image, fileName: url.lastPathComponent)
     let representation = NSBitmapImageRep(cgImage: image)
     guard let data = representation.representation(using: .png, properties: [:]) else {
-        fatalError("无法编码图标：\(slot.fileName)")
+        fatalError("无法编码图标：\(url.lastPathComponent)")
     }
-    try data.write(to: outputURL.appendingPathComponent(slot.fileName), options: .atomic)
+    try data.write(to: url, options: .atomic)
 }
 
-print("已生成 \(slots.count) 个 AppIcon 文件：\(outputURL.path)")
+for slot in slots {
+    try writeIcon(pixelSize: slot.pixelSize, logicalSize: slot.logicalSize, moonlight: true,
+                  to: outputURL.appendingPathComponent(slot.fileName))
+}
+
+for (folder, size) in [("RightClickAssistant/Assets.xcassets/AuroraIcon.imageset", 512),
+                       ("Shared/MenuIcons.xcassets/AuroraMark.imageset", 16)] {
+    for scale in 1...2 {
+        let url = projectURL.appendingPathComponent(folder).appendingPathComponent(scale == 1 ? "icon.png" : "icon@2x.png")
+        try writeIcon(pixelSize: size * scale, logicalSize: size, moonlight: false, to: url)
+    }
+}
+print("已生成月白应用图标和极光应用、菜单图标")

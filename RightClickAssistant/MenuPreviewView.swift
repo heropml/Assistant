@@ -4,6 +4,7 @@ struct MenuPreviewView: View {
     let configuration: AssistantConfiguration
 
     @ObservedObject private var language = LanguageStore.shared
+    @Environment(\.assistantSkin) private var skin
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var example: MenuExample = .markdown
@@ -22,6 +23,7 @@ struct MenuPreviewView: View {
 
     var body: some View {
         let preview = snapshot
+        let artwork = MenuArtwork(skin: skin)
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 Image(systemName: "menubar.rectangle")
@@ -43,8 +45,8 @@ struct MenuPreviewView: View {
                     .font(.callout)
             }
             HStack(alignment: .top, spacing: 22) {
-                menuColumn(preview.menu)
-                hiddenColumn(preview)
+                menuColumn(preview.menu, artwork: artwork)
+                hiddenColumn(preview, artwork: artwork)
             }
             .frame(maxHeight: .infinity)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: example)
@@ -150,7 +152,7 @@ struct MenuPreviewView: View {
         }
     }
 
-    private func menuColumn(_ menu: ActionMenu) -> some View {
+    private func menuColumn(_ menu: ActionMenu, artwork: MenuArtwork) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(L10n.tr("会显示 · %@", String(menu.visibleCount)), systemImage: "eye")
                 .font(.headline)
@@ -162,12 +164,12 @@ struct MenuPreviewView: View {
                             .padding(12)
                     }
                     ForEach(menu.favorites) { action in
-                        actionRow(action)
+                        actionRow(action, artwork: artwork)
                     }
                     if !menu.sections.isEmpty {
                         if !menu.favorites.isEmpty { Divider().padding(.vertical, 4) }
                         HStack {
-                            Label(L10n.tr("右键助手"), systemImage: "cursorarrow.click.2")
+                            menuLabel(L10n.tr("右键助手"), image: artwork.brandImage(pointSize: 16, language: language.selection))
                             Spacer()
                             Image(systemName: "chevron.down").foregroundStyle(.secondary)
                         }
@@ -177,14 +179,16 @@ struct MenuPreviewView: View {
                             ForEach(Array(menu.sections.enumerated()), id: \.element.id) { index, section in
                                 if index > 0 { Divider().padding(.vertical, 4) }
                                 if let group = section.group {
-                                    Label(group.localizedTitle, systemImage: group.symbolName)
+                                    menuLabel(group.localizedTitle, image: artwork.symbolImage(
+                                        named: group.symbolName, fallbackName: "folder.fill", description: group.localizedTitle
+                                    ))
                                         .font(.callout.weight(.medium))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 4)
                                 }
                                 ForEach(section.actions) { action in
-                                    actionRow(action)
+                                    actionRow(action, artwork: artwork)
                                 }
                             }
                         }
@@ -200,19 +204,27 @@ struct MenuPreviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func actionRow(_ action: ConfiguredAction) -> some View {
+    private func menuLabel(_ title: String, image: NSImage?) -> some View {
         Label {
-            Text(action.localizedTitle)
+            Text(title)
         } icon: {
-            Image(systemName: action.symbolName)
-                .foregroundStyle(Color.accentColor)
+            if let image {
+                Image(nsImage: image)
+                    .renderingMode(image.isTemplate ? .template : .original)
+                    .resizable()
+                    .frame(width: 16, height: 16)
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func hiddenColumn(_ preview: MenuPreviewSnapshot) -> some View {
+    private func actionRow(_ action: ConfiguredAction, artwork: MenuArtwork) -> some View {
+        menuLabel(action.localizedTitle, image: artwork.menuImage(for: action, description: action.localizedTitle))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func hiddenColumn(_ preview: MenuPreviewSnapshot, artwork: MenuArtwork) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(L10n.tr("已隐藏 · %@", String(preview.hiddenActions.count)), systemImage: "eye.slash")
                 .font(.headline)
@@ -224,7 +236,9 @@ struct MenuPreviewView: View {
                     }
                     ForEach(preview.hiddenActions) { hidden in
                         VStack(alignment: .leading, spacing: 5) {
-                            Label(hidden.action.localizedTitle, systemImage: hidden.action.symbolName)
+                            menuLabel(hidden.action.localizedTitle, image: artwork.menuImage(
+                                for: hidden.action, description: hidden.action.localizedTitle
+                            ))
                                 .font(.callout.weight(.medium))
                             ForEach(Array(hidden.reasons.enumerated()), id: \.offset) { _, reason in
                                 Text(reason.description)

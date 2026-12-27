@@ -3,6 +3,9 @@ import SwiftUI
 struct ActionRow: View {
     @ObservedObject private var language = LanguageStore.shared
     @EnvironmentObject private var store: ActionStore
+    @Environment(\.assistantSkin) private var skin
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let action: ConfiguredAction
     let groupTitle: String
@@ -29,7 +32,7 @@ struct ActionRow: View {
                     actionIcon
                     VStack(alignment: .leading, spacing: 5) {
                         Text(action.localizedTitle)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 14, weight: skin == .moonlight ? .medium : .semibold))
                             .lineLimit(1)
                         Text([groupTitle, detail, contextSummary].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                             .font(.caption)
@@ -92,7 +95,7 @@ struct ActionRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, compact ? 11 : 16)
-        .background(kindColor.opacity(isDropTargeted ? 0.14 : isHovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 15))
+        .background(hoverColor, in: RoundedRectangle(cornerRadius: 15))
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 15).strokeBorder(Color.accentColor, lineWidth: 1.5)
@@ -121,6 +124,12 @@ struct ActionRow: View {
         }
     }
 
+    private var hoverColor: Color {
+        if isDropTargeted { return Color.accentColor.opacity(0.14) }
+        guard isHovered else { return .clear }
+        return skin == .moonlight ? .primary.opacity(0.055) : kindColor.opacity(0.08)
+    }
+
     private var detail: String {
         switch action.kind {
         case .builtIn:
@@ -138,22 +147,42 @@ struct ActionRow: View {
 
     private var actionIcon: some View {
         Group {
-            if (action.kind == .application || action.kind == .terminal),
+            if skin == .aurora, let asset = action.auroraIconName {
+                Image(asset).resizable().scaledToFit()
+            } else if action.auroraIconName == nil, (action.kind == .application || action.kind == .terminal),
                action.symbolName == action.kind.symbolName, let applicationURL = action.installedApplicationURL() {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: applicationURL.path))
                     .resizable()
                     .scaledToFit()
-            } else {
-                Image(systemName: action.symbolName)
+            } else if skin == .moonlight {
+                let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+                let dark = scheme == .dark
+                Image(systemName: action.auroraIconName == "ActionTerminal" ? "terminal" : action.symbolName)
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(kindColor.gradient, in: RoundedRectangle(cornerRadius: 11))
+                    .foregroundStyle(contrast == .increased ? Color.primary : kindColor)
+                    .frame(width: 36, height: 36)
+                    .background(kindColor.opacity(dark ? 0.15 : 0.08), in: shape)
+                    .background(Color(nsColor: .controlBackgroundColor).gradient, in: shape)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 11)
-                            .strokeBorder(LinearGradient(colors: [.white.opacity(0.56), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom))
+                        shape.strokeBorder(LinearGradient(
+                            colors: [.white.opacity(dark ? 0.24 : 0.92), kindColor.opacity(0.18)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
                     }
-                    .shadow(color: kindColor.opacity(0.2), radius: 3, y: 2)
+                    .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+            } else {
+                let cyan = Color(red: 0, green: 0.898, blue: 1)
+                let pink = Color(red: 1, green: 0.169, blue: 0.839)
+                Image(systemName: action.symbolName)
+                    .font(.system(size: 19, weight: .semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(cyan, pink, .white)
+                    .frame(width: 34, height: 34)
+                    .background(Color(red: 0.031, green: 0.043, blue: 0.094), in: AuroraTile())
+                    .overlay {
+                        AuroraTile().stroke(LinearGradient(colors: [pink, .indigo, cyan],
+                                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.8)
+                    }
             }
         }
         .frame(width: 40, height: 40)
@@ -191,5 +220,21 @@ struct ActionRow: View {
         }
         if !action.conditions.pathPrefixes.isEmpty { parts.append(L10n.tr("限定目录")) }
         return parts.joined(separator: language.selection == .english ? ", " : "、")
+    }
+}
+
+// Match the clipped corners of the three illustrated menu actions.
+private struct AuroraTile: Shape {
+    func path(in rect: CGRect) -> Path {
+        let cut = min(rect.width, rect.height) * 0.145
+        var path = Path()
+        path.addLines([
+            CGPoint(x: rect.minX + cut, y: rect.minY), CGPoint(x: rect.maxX - cut, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.minY + cut), CGPoint(x: rect.maxX, y: rect.maxY - cut),
+            CGPoint(x: rect.maxX - cut, y: rect.maxY), CGPoint(x: rect.minX + cut, y: rect.maxY),
+            CGPoint(x: rect.minX, y: rect.maxY - cut), CGPoint(x: rect.minX, y: rect.minY + cut)
+        ])
+        path.closeSubpath()
+        return path
     }
 }

@@ -1,9 +1,60 @@
 import SwiftUI
 
+@MainActor
+final class SkinStore: ObservableObject {
+    static let shared = SkinStore()
+
+    @Published var selection: AssistantSkin {
+        didSet {
+            guard selection != oldValue else { return }
+            let defaults = SharedPreferences.defaults
+            defaults.set(selection.rawValue, forKey: AssistantSkin.preferenceKey)
+            defaults.synchronize()
+            updateDockIcon()
+        }
+    }
+
+    private init() {
+        let defaults = SharedPreferences.defaults
+        let key = AssistantSkin.preferenceKey
+        // The original skin preview saved explicit choices in the app's own domain.
+        if defaults.object(forKey: key) == nil, let previous = UserDefaults.standard.string(forKey: key),
+           let skin = AssistantSkin(rawValue: previous) {
+            defaults.set(skin.rawValue, forKey: key)
+            defaults.synchronize()
+        }
+        selection = AssistantSkin.read(from: defaults)
+    }
+
+    func updateDockIcon() {
+        NSApp.applicationIconImage = selection == .aurora ? NSImage(named: "AuroraIcon") : nil
+    }
+}
+
+struct AssistantIcon: View {
+    @Environment(\.assistantSkin) private var skin
+    let size: CGFloat
+
+    var body: some View {
+        let name = skin == .moonlight ? "AppIcon" : "AuroraIcon"
+        Image(nsImage: Bundle.main.image(forResource: NSImage.Name(name)) ?? NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var assistantSkin: AssistantSkin = .standard
+}
+
 /// A single backdrop gives the navigation and controls color to pick up.
 /// The curves are drawn at the window's actual size, including in full screen.
 struct AssistantBackdrop: View {
+    @Environment(\.assistantSkin) private var skin
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var subdued = false
 
@@ -11,7 +62,11 @@ struct AssistantBackdrop: View {
         let dark = scheme == .dark
         ZStack {
             Color(nsColor: .windowBackgroundColor)
-            if !reduceTransparency {
+            if !reduceTransparency && skin == .moonlight {
+                MoonlightBackdrop(dark: dark)
+                    .blur(radius: subdued ? 16 : 0)
+                    .opacity(subdued ? 0.36 : 1)
+            } else if !reduceTransparency {
                 Canvas { context, size in
                     let w = size.width, h = size.height
                     func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * y) }
@@ -57,9 +112,44 @@ struct AssistantBackdrop: View {
                 .opacity(subdued ? 0.34 : 1)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: skin)
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The bright rim sits under the sidebar and toolbar, leaving the list neutral.
+private struct MoonlightBackdrop: View {
+    let dark: Bool
+
+    var body: some View {
+        let silver = dark ? Color(red: 0.10, green: 0.11, blue: 0.14) : Color(red: 0.96, green: 0.97, blue: 0.99)
+        let ice = dark ? Color(red: 0.22, green: 0.34, blue: 0.49) : Color(red: 0.68, green: 0.81, blue: 0.96)
+        let rim = dark ? Color(red: 0.61, green: 0.81, blue: 1) : Color.white
+        let edge = dark ? Color(red: 0.04, green: 0.08, blue: 0.14) : Color(red: 0.50, green: 0.63, blue: 0.81)
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let bounds = Path(CGRect(origin: .zero, size: size))
+            context.fill(bounds, with: .color(silver))
+            func lens(center: CGPoint, radius: CGFloat) {
+                context.fill(bounds, with: .radialGradient(Gradient(stops: [
+                    .init(color: ice.opacity(0.90), location: 0),
+                    .init(color: ice.opacity(0.42), location: 0.38),
+                    .init(color: rim.opacity(0.46), location: 0.50),
+                    .init(color: edge.opacity(0.36), location: 0.504),
+                    .init(color: ice.opacity(0.55), location: 0.56),
+                    .init(color: rim.opacity(0.26), location: 0.68),
+                    .init(color: rim.opacity(0.85), location: 0.71),
+                    .init(color: edge.opacity(0.35), location: 0.714),
+                    .init(color: ice.opacity(0.30), location: 0.76),
+                    .init(color: ice.opacity(0), location: 1)
+                ]), center: center, startRadius: 0, endRadius: radius))
+            }
+            let scale = min(w, h * 1.45)
+            lens(center: CGPoint(x: -0.14 * scale, y: h * 1.08), radius: scale * 0.82)
+            lens(center: CGPoint(x: w * 1.04, y: -0.426 * scale + min(52, h * 0.08)), radius: scale * 0.60)
+        }
     }
 }
 
@@ -107,6 +197,7 @@ extension View {
 }
 
 private struct AssistantPanel: ViewModifier {
+    @Environment(\.assistantSkin) private var skin
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -115,15 +206,18 @@ private struct AssistantPanel: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let dark = scheme == .dark
-        let fill = dark ? Color(red: 0.09, green: 0.11, blue: 0.16) : Color.white
+        let moonlight = skin == .moonlight
+        let fill = dark ? (moonlight ? Color(white: 0.16) : Color(red: 0.09, green: 0.11, blue: 0.16)) : Color.white
+        let opacity = moonlight ? 0.82 : (dark ? 0.43 : 0.52)
         content
             .background {
-                shape.fill(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : fill.opacity(dark ? 0.43 : 0.52))
+                shape.fill(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : fill.opacity(opacity))
                     .background(.ultraThinMaterial, in: shape)
-                    .shadow(color: .black.opacity(dark ? 0.13 : 0.06), radius: 14, y: 5)
+                    .shadow(color: .black.opacity(dark ? 0.13 : 0.06), radius: moonlight ? 6 : 14, y: moonlight ? 2 : 5)
             }
             .overlay {
-                shape.strokeBorder(contrast == .increased ? Color.primary.opacity(0.6) : .white.opacity(dark ? 0.15 : 0.7))
+                let border = moonlight ? Color.primary.opacity(0.10) : .white.opacity(dark ? 0.15 : 0.7)
+                shape.strokeBorder(contrast == .increased ? Color.primary.opacity(0.6) : border)
                     .allowsHitTesting(false)
             }
     }

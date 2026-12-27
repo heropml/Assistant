@@ -68,6 +68,7 @@ swiftc "${SWIFT_FLAGS[@]}" -typecheck \
   "${SHARED_SOURCES[@]}" \
   "${PROJECT_DIR}"/RightClickAssistant/*.swift
 swiftc "${SWIFT_FLAGS[@]}" -typecheck -application-extension \
+  "${PROJECT_DIR}/Shared/AssistantSkin.swift" \
   "${PROJECT_DIR}/Shared/QuickAction.swift" \
   "${PROJECT_DIR}/Shared/Localization.swift" \
   "${PROJECT_DIR}/RightClickFinderExtension/FinderSync.swift"
