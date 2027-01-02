@@ -1,10 +1,10 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "url_mac": [
-    "https://github.com/heropml/Assistant/releases/download/v1.4.1/RightClickAssistant_v1.4.1_arm64.dmg"
+    "https://github.com/heropml/Assistant/releases/download/v1.4.2/RightClickAssistant_v1.4.2_arm64.dmg"
   ],
   "arch_mac": "arm64",
-  "sha256_mac": "d8dbe26071d1628e358aab22d1fcbb89da99776878f26d0dfaa82d4450588287",
-  "size_mac": 4108288,
-  "notes": "侧栏和菜单栏的“外观”菜单新增四套主题的深浅色缩略图。统一图标尺寸并对齐文字，明暗模式简写为“系统”“浅色”“深色”。"
+  "sha256_mac": "9ff18fb81d5ffcaeb436465d1149f8799fed09773974bf6b5c07d68c8da07499",
+  "size_mac": 4109824,
+  "notes": "收窄侧栏的“外观”弹出菜单，减少右侧留白。缩略图和文字保持对齐，英文长名称自动适应宽度，整行仍可点击。"
 }
