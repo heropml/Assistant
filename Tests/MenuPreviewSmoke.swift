@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @main
 struct MenuPreviewSmoke {
@@ -17,6 +18,7 @@ struct MenuPreviewSmoke {
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
 
         testSkinArtwork()
+        testAppearanceThumbnails()
         testColorModes()
         testMenuOrdering(markdown)
         testExamples()
@@ -24,6 +26,22 @@ struct MenuPreviewSmoke {
         testExclusions(directory: directory, markdown: markdown, text: text, outside: outside, alias: alias)
         testVisibilityMatchesFinder(urls: [markdown, text, directory])
         print("菜单预览测试通过（四套外观、三种明暗模式、图标与回退、收藏上限、分组顺序、隐藏原因及真实匹配规则一致性）")
+    }
+
+    @MainActor
+    private static func testAppearanceThumbnails() {
+        var previews = Set<Data>()
+        let skins = [ColorScheme.light, .dark].flatMap { scheme in
+            AssistantSkin.allCases.map { AppearanceThumbnail.skin($0, scheme) }
+        }
+        for thumbnail in skins + AssistantColorMode.allCases.map(AppearanceThumbnail.mode) {
+            let image = thumbnail.image
+            precondition(image.size == NSSize(width: 28, height: 16))
+            precondition(!image.isTemplate)
+            precondition(image === thumbnail.image)
+            guard let data = image.tiffRepresentation else { preconditionFailure("缩略图渲染失败") }
+            precondition(previews.insert(data).inserted, "缩略图重复：\(thumbnail)")
+        }
     }
 
     private static func testColorModes() {

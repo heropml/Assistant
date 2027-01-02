@@ -6,11 +6,13 @@ struct LandscapeBackdrop: View {
     enum Scene { case pine, sunset }
     let scene: Scene
     let dark: Bool
+    let thumbnail: Bool
 
     var body: some View {
         Canvas { context, size in
             let w = size.width, h = size.height
-            let band = min(h * 0.21, 142)
+            // Give the skyline enough room to stay legible in a menu row.
+            let band = thumbnail ? h * 0.82 : min(h * 0.21, 142)
             let pine = scene == .pine
             func tone(_ light: UInt32, _ night: UInt32) -> Color {
                 Color(rgb: dark ? night : light)

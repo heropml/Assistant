@@ -18,6 +18,14 @@ enum AssistantColorMode: String, CaseIterable, Identifiable {
         }
     }
 
+    var menuTitle: String {
+        switch self {
+        case .system: L10n.tr("系统")
+        case .light: L10n.tr("浅色")
+        case .dark: L10n.tr("深色")
+        }
+    }
+
     var symbol: String {
         switch self {
         case .system: "circle.lefthalf.filled"
@@ -77,18 +85,32 @@ final class SkinStore: ObservableObject {
 
 struct AppearanceMenuItems: View {
     @ObservedObject var appearance: SkinStore
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Picker(L10n.tr("外观"), selection: $appearance.selection) {
             ForEach(AssistantSkin.allCases) { choice in
-                Text(choice.title).tag(choice)
+                Label {
+                    Text(choice.title)
+                } icon: {
+                    Image(nsImage: AppearanceThumbnail.skin(choice, scheme).image)
+                        .renderingMode(.original)
+                }
+                .tag(choice)
             }
         }
         .pickerStyle(.inline)
         Divider()
         Picker(L10n.tr("明暗模式"), selection: $appearance.colorMode) {
             ForEach(AssistantColorMode.allCases) { mode in
-                Label(mode.title, systemImage: mode.symbol).tag(mode)
+                Label {
+                    Text(mode.menuTitle)
+                } icon: {
+                    Image(nsImage: AppearanceThumbnail.mode(mode).image)
+                        .renderingMode(.original)
+                }
+                .accessibilityLabel(mode.title)
+                .tag(mode)
             }
         }
         .pickerStyle(.inline)
@@ -126,7 +148,63 @@ extension Color {
     }
 }
 
+// Native menu items use the image's intrinsic size to position the title.
+@MainActor
+enum AppearanceThumbnail: Hashable {
+    case skin(AssistantSkin, ColorScheme)
+    case mode(AssistantColorMode)
+
+    private static var cache: [Self: NSImage] = [:]
+
+    var image: NSImage {
+        if let cached = Self.cache[self] { return cached }
+        let frame = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let dark = switch self {
+        case .skin(_, .dark), .mode(.dark): true
+        default: false
+        }
+        let renderer = ImageRenderer(content:
+            artwork
+                .frame(width: 28, height: 16)
+                .clipShape(frame)
+                .overlay(frame.strokeBorder((dark ? Color.white : .black).opacity(0.2), lineWidth: 0.5))
+        )
+        renderer.scale = 2
+        guard let image = renderer.nsImage else { return NSImage() }
+        Self.cache[self] = image
+        return image
+    }
+
+    @ViewBuilder private var artwork: some View {
+        switch self {
+        case let .skin(skin, scheme):
+            skin.backdrop(dark: scheme == .dark, thumbnail: true)
+        case let .mode(mode):
+            let colors: (background: UInt32, symbol: UInt32) = switch mode {
+            case .system: (0xDFEAFB, 0x285DB5)
+            case .light: (0xFFF4D9, 0xC56700)
+            case .dark: (0x263455, 0xE0E8FF)
+            }
+            Color(rgb: colors.background).overlay {
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color(rgb: colors.symbol))
+            }
+        }
+    }
+}
+
 extension AssistantSkin {
+    @ViewBuilder
+    fileprivate func backdrop(dark: Bool, thumbnail: Bool = false) -> some View {
+        switch self {
+        case .moonlight: MoonlightBackdrop(dark: dark)
+        case .aurora: AuroraBackdrop(dark: dark)
+        case .pine: LandscapeBackdrop(scene: .pine, dark: dark, thumbnail: thumbnail)
+        case .sunset: LandscapeBackdrop(scene: .sunset, dark: dark, thumbnail: thumbnail)
+        }
+    }
+
     /// Adapt labels and outlines to light and dark materials.
     var accent: Color {
         switch self {
@@ -183,16 +261,9 @@ struct AssistantBackdrop: View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
             if !reduceTransparency {
-                Group {
-                    switch skin {
-                    case .moonlight: MoonlightBackdrop(dark: dark)
-                    case .aurora: AuroraBackdrop(dark: dark)
-                    case .pine: LandscapeBackdrop(scene: .pine, dark: dark)
-                    case .sunset: LandscapeBackdrop(scene: .sunset, dark: dark)
-                    }
-                }
-                .blur(radius: subdued ? 16 : 0)
-                .opacity(subdued ? 0.36 : 1)
+                skin.backdrop(dark: dark)
+                    .blur(radius: subdued ? 16 : 0)
+                    .opacity(subdued ? 0.36 : 1)
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: skin)
