@@ -1,10 +1,10 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "url_mac": [
-    "https://github.com/heropml/Assistant/releases/download/v1.4.0/RightClickAssistant_v1.4.0_arm64.dmg"
+    "https://github.com/heropml/Assistant/releases/download/v1.4.1/RightClickAssistant_v1.4.1_arm64.dmg"
   ],
   "arch_mac": "arm64",
-  "sha256_mac": "cada4299477b9e107c295dc7b070d4e6dbc35b02a4df8c135955cff902a85e92",
-  "size_mac": 4098560,
-  "notes": "新增「松岚」和「落霞」，四套外观均可跟随系统或固定浅色、深色。侧栏、菜单栏和设置同步切换，重启保留选择。菜单预览与 Finder 共用图标。"
+  "sha256_mac": "d8dbe26071d1628e358aab22d1fcbb89da99776878f26d0dfaa82d4450588287",
+  "size_mac": 4108288,
+  "notes": "侧栏和菜单栏的“外观”菜单新增四套主题的深浅色缩略图。统一图标尺寸并对齐文字，明暗模式简写为“系统”“浅色”“深色”。"
 }
