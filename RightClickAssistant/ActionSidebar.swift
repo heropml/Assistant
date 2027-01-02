@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ActionSidebar: View {
+    private static let sidebarWidth: CGFloat = 222
+
     @EnvironmentObject private var store: ActionStore
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,7 +22,7 @@ struct ActionSidebar: View {
         let enabled = store.actions.filter(\.isEnabled).count
         navigation(counts: counts, enabled: enabled)
             .assistantGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .frame(width: 222)
+            .frame(width: Self.sidebarWidth)
             .padding(.top, 22)
     }
 
@@ -58,12 +60,15 @@ struct ActionSidebar: View {
             }
             .lineLimit(1)
             .padding(.horizontal, 22)
-            .frame(height: 36)
+            .frame(width: Self.sidebarWidth, height: 36)
             .contentShape(Rectangle())
+            // Keep the whole row clickable, but give the native menu a compact anchor.
+            .frame(width: 124)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .frame(maxWidth: .infinity)
         .accessibilityLabel(L10n.tr("外观"))
         .accessibilityValue("\(skin.title) · \(appearance.colorMode.title)")
         .help("\(skin.title) · \(appearance.colorMode.title)")
